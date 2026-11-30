@@ -1,64 +1,51 @@
 // ConventionDocument.jsx — the printable convention (Annexe 2)
-// Receives a "full" convention: { numero, dateCreation, signatures, candidature, projet }
-import { ENTREPRISE, CONDITIONS, SIGNATAIRES } from "../data/conventions";
-import { formatDate } from "../data/projets";
+// Receives one ConventionResponse from the API (flat: stagiaire, projetTitre, mentor...)
+import { ENTREPRISE, CONDITIONS, SIGNATAIRES } from '../data/conventions';
+import { formatDate } from '../data/projets';
 
-export default function ConventionDocument({ convention }) {
-  const { numero, dateCreation, signatures, candidature, projet } = convention; // destructuring
-
+export default function ConventionDocument({ convention: c }) {  // "c" = shorter name
   return (
-    <article className="convention-doc" aria-label={`Convention ${numero}`}>
+    <article className="convention-doc" aria-label={`Convention ${c.numero}`}>
       <header className="convention-title">
         <h2>Convention de stage</h2>
-        <p>
-          N° {numero} · établie le {formatDate(dateCreation)}
-        </p>
+        <p>N° {c.numero} · établie le {formatDate(c.dateCreation)}</p>
       </header>
 
       <section>
         <h3>1. Informations générales</h3>
-        <p>
-          Entreprise : {ENTREPRISE.nom}, {ENTREPRISE.adresse}
-        </p>
-        <p>
-          Stagiaire : {candidature.nomCandidate} ({candidature.niveau}) —{" "}
-          {candidature.email}
-        </p>
+        <p>Entreprise : {ENTREPRISE.nom}, {ENTREPRISE.adresse}</p>
+        <p>Stagiaire : {c.stagiaire} ({c.niveau}) — {c.email}</p>
       </section>
 
       <section>
         <h3>2. Description du stage</h3>
-        <p>Projet : {projet.titre}</p>
-        <p>
-          Du {formatDate(projet.dateDebut)} au {formatDate(projet.dateFin)}
-        </p>
+        <p>Projet : {c.projetTitre}</p>
+        <p>Du {formatDate(c.dateDebut)} au {formatDate(c.dateFin)}</p>
       </section>
 
       <section>
         <h3>3. Encadrement</h3>
-        {/* Navigation Convention → Candidature → ProjetStage → Mentor (no duplicated data) */}
-        <p>Mentor : {projet.mentor}</p>
+        <p>Mentor : {c.mentor}</p>
       </section>
 
       <section>
         <h3>4. Conditions de travail</h3>
-        <p>
-          {CONDITIONS.horaires} · {CONDITIONS.lieu}
-        </p>
+        <p>{CONDITIONS.horaires} · {CONDITIONS.lieu}</p>
       </section>
 
       <section>
         <h3>5. Signatures</h3>
         <div className="signatures">
-          {SIGNATAIRES.map((s) => (
-            <div
-              key={s.cle}
-              className={`signature ${signatures[s.cle] ? "signed" : ""}`}
-            >
-              <span>{s.label}</span>
-              <strong>{signatures[s.cle] ? "Signé" : "En attente"}</strong>
-            </div>
-          ))}
+          {SIGNATAIRES.map((s) => {
+            // Bracket notation: c[s.champ] = c["signeMentor"] = c.signeMentor
+            const signe = c[s.champ];
+            return (
+              <div key={s.cle} className={`signature ${signe ? 'signed' : ''}`}>
+                <span>{s.label}</span>
+                <strong>{signe ? 'Signé' : 'En attente'}</strong>
+              </div>
+            );
+          })}
         </div>
       </section>
     </article>

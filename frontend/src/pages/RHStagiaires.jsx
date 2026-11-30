@@ -1,15 +1,23 @@
 // RHStagiaires.jsx — use case "gérer stagiaires" (actor: Service RH)
-// Sorts the applications by /score, accepts or refuses them, sends the acceptance emails.
+// ★ Applications + /score now come from the Spring Boot API
 import { useState } from "react";
-import { Mail, Check, X, Info, CheckCircle2, XCircle } from "lucide-react";
+import {
+  Mail,
+  Check,
+  X,
+  Info,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+} from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
-import { CANDIDATURES, calculerScore } from "../data/candidatures";
-import { PROJETS, SESSION, formatDate, sessionOuverte } from "../data/projets";
+import { formatDate } from "../data/projets";
+import { chargerStagiaires, changerStatut, envoyerEmails } from "../api/rhApi"; // ★
+import { useChargement } from "../hooks/useChargement"; // ★
 import "./rh.css";
 
-// The 4 filter tabs: value → label
 const ONGLETS = [
   { value: "TOUS", label: "Toutes" },
   { value: "EN_ATTENTE", label: "En attente" },
@@ -18,87 +26,127 @@ const ONGLETS = [
 ];
 
 export default function RHStagiaires() {
-  // ---------- 1) STATE ----------
-  const [candidatures, setCandidatures] = useState(CANDIDATURES);
+  // ---------- 1) DATA FROM THE API ★ ----------
+  const { donnees, setDonnees, chargement, erreur, recharger } =
+    useChargement(chargerStagiaires);
+
+  // ---------- 2) STATE ----------
   const [statutFiltre, setStatutFiltre] = useState("TOUS");
   const [projetFiltre, setProjetFiltre] = useState("tous");
-  const [selectedId, setSelectedId] = useState(null); // application shown in the details panel
-  const [message, setMessage] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
+  const [message, setMessage] = useState(null); // ★ { type: 'success' | 'error', texte }
+  const [actionEnCours, setActionEnCours] = useState(false); // ★ disables the buttons during a request
 
-  // ---------- 2) DERIVED DATA ----------
+  // ---------- 3) DERIVED DATA ----------
+  const candidatures = donnees?.candidatures ?? [];
+  const projets = donnees?.projets ?? [];
+  const session = donnees?.session;
 
-  // a) Add the project and the score to EVERY application
-  //    (map creates a NEW array of NEW objects → the state is not modified)
-  const toutes = candidatures.map((c) => {
-    const projet = PROJETS.find((p) => p.id === c.projetId);
-    return { ...c, projet, ...calculerScore(c, projet) };
-  });
-
-  // b) Keep only those matching the filters, then rank by score (highest first)
-  //    ⚠️ sort() MODIFIES the array it's called on. Here it's safe because
-  //       "filter" already returned a new array. Never call sort() directly on state!
-  const lignes = toutes
-    .filter((l) => statutFiltre === "TOUS" || l.statut === statutFiltre)
+  // ★ The backend ALREADY sorted by score (highest first) → filter keeps that order
+  const lignes = candidatures
+    .filter((c) => statutFiltre === "TOUS" || c.statut === statutFiltre)
     .filter(
-      (l) => projetFiltre === "tous" || l.projetId === Number(projetFiltre),
-    )
-    .sort((a, b) => b.score - a.score); // b - a = descending order
+      (c) => projetFiltre === "tous" || c.projetId === Number(projetFiltre),
+    );
 
-  // c) Numbers shown on the tabs
   function compter(statut) {
     return statut === "TOUS"
       ? candidatures.length
       : candidatures.filter((c) => c.statut === statut).length;
   }
 
-  // d) Accepted applications whose email has not been sent yet
   const emailsAEnvoyer = candidatures.filter(
     (c) => c.statut === "ACCEPTEE" && !c.emailEnvoye,
   ).length;
 
-  // e) The application shown in the details panel (with its score)
-  const selection = toutes.find((l) => l.id === selectedId);
+  const selection = candidatures.find((c) => c.id === selectedId);
+  // The project of the selected application (to show its accepted levels)
+  const projetSelection = selection
+    ? projets.find((p) => p.id === selection.projetId)
+    : null;
 
-  const ouverte = sessionOuverte();
+  // ---------- 4) HANDLERS ★ ----------
 
-  // ---------- 3) HANDLERS ----------
+  async function modifierStatut(id, statut) {
+    setActionEnCours(true);
+    setMessage(null);
+    try {
+      // The backend checks the rules and returns the UPDATED application (with its score)
+      const misAJour = await changerStatut(id, statut);
 
-  // Change the status of ONE application (immutable update with map)
-  function changerStatut(id, statut) {
-    setCandidatures(
-      candidatures.map((c) =>
-        c.id === id
-          ? { ...c, statut, emailEnvoye: false } // new status → the email must be sent again
-          : c,
-      ),
+      // Replace ONLY this row in the list, with what the server returned.
+      // Functional update: "prev" = the latest donnees (never a stale copy)
+      setDonnees((prev) => ({
+        ...prev,
+        candidatures: prev.candidatures.map((c) =>
+          c.id === id ? misAJour : c,
+        ),
+      }));
+      setMessage({
+        type: "success",
+        texte: `${misAJour.nomCandidate} : candidature ${statut === "ACCEPTEE" ? "acceptée" : "refusée"}.`,
+      });
+    } catch (e) {
+      // e.g. "Cette candidature a déjà une convention : annulez la convention avant de la refuser."
+      setMessage({ type: "error", texte: e.message });
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function envoyer() {
+    setActionEnCours(true);
+    setMessage(null);
+    try {
+      const resultat = await envoyerEmails(); // { envoyes: 2 }
+      // Mark the accepted applications as "email sent" locally (same thing the backend just did)
+      setDonnees((prev) => ({
+        ...prev,
+        candidatures: prev.candidatures.map((c) =>
+          c.statut === "ACCEPTEE" ? { ...c, emailEnvoye: true } : c,
+        ),
+      }));
+      setMessage({
+        type: "success",
+        texte: `${resultat.envoyes} email(s) d'acceptation envoyé(s).`,
+      });
+    } catch (e) {
+      setMessage({ type: "error", texte: e.message });
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  // ---------- 5) LOADING / ERROR ★ ----------
+  if (chargement) {
+    return (
+      <p className="page-state" role="status">
+        Chargement des candidatures…
+      </p>
     );
-    const nom = candidatures.find((c) => c.id === id).nomCandidate;
-    setMessage(
-      `${nom} : candidature ${statut === "ACCEPTEE" ? "acceptée" : "refusée"}.`,
+  }
+  if (erreur) {
+    return (
+      <div className="page-state" role="alert">
+        <p className="alert-error">{erreur}</p>
+        <Button variant="secondary" icon={RefreshCw} onClick={recharger}>
+          Réessayer
+        </Button>
+      </div>
     );
   }
 
-  // Simulates sending the emails: we just mark them as sent
-  function envoyerEmails() {
-    setCandidatures(
-      candidatures.map((c) =>
-        c.statut === "ACCEPTEE" ? { ...c, emailEnvoye: true } : c,
-      ),
-    );
-    setMessage(`${emailsAEnvoyer} email(s) d'acceptation envoyé(s).`);
-  }
-
-  // ---------- 4) DISPLAY ----------
+  // ---------- 6) DISPLAY ----------
   return (
     <>
       <PageHeader
         title="Gérer les stagiaires"
-        subtitle={`Session ${SESSION.mois === 1 ? "janvier" : "juin"} ${SESSION.annee} · date limite : ${formatDate(SESSION.dateLimite)}`}
+        subtitle={`Session ${session.mois === 1 ? "janvier" : "juin"} ${session.annee} · date limite : ${formatDate(session.dateLimite)}`}
         actions={
           <Button
             icon={Mail}
-            onClick={envoyerEmails}
-            disabled={emailsAEnvoyer === 0}
+            onClick={envoyer}
+            disabled={emailsAEnvoyer === 0 || actionEnCours}
           >
             Envoyer les emails d'acceptation ({emailsAEnvoyer})
           </Button>
@@ -108,22 +156,34 @@ export default function RHStagiaires() {
       <div className="note" role="note">
         <Info size={18} aria-hidden="true" />
         <span>
-          Tri automatique : le score compare les compétences du candidat aux
-          compétences pondérées du projet. Un niveau d'études non accepté par le
-          projet donne 0.
-          {ouverte &&
+          Tri automatique : le score (calculé par le serveur) compare les
+          compétences du candidat aux compétences pondérées du projet. Un niveau
+          d'études non accepté donne 0.
+          {session.ouverte &&
             " Les candidatures sont encore ouvertes : le classement peut changer."}
         </span>
       </div>
 
+      {/* ★ Success OR error message */}
       {message && (
-        <div className="alert-success" role="status">
-          {message}
+        <div
+          className={
+            message.type === "success" ? "alert-success" : "alert-error"
+          }
+          role={message.type === "success" ? "status" : "alert"}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: "var(--space-4)",
+          }}
+        >
+          {message.texte}
           <button
             type="button"
             className="icon-btn"
             aria-label="Fermer le message"
-            onClick={() => setMessage("")}
+            onClick={() => setMessage(null)}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -137,7 +197,6 @@ export default function RHStagiaires() {
           aria-label="Candidatures classées par score"
         >
           <div className="toolbar">
-            {/* Toggle buttons: aria-pressed tells which filter is active */}
             <div
               className="filter-tabs"
               role="group"
@@ -167,7 +226,7 @@ export default function RHStagiaires() {
               onChange={(e) => setProjetFiltre(e.target.value)}
             >
               <option value="tous">Tous les projets</option>
-              {PROJETS.map((p) => (
+              {projets.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.titre}
                 </option>
@@ -196,7 +255,6 @@ export default function RHStagiaires() {
                     key={l.id}
                     className={l.id === selectedId ? "is-selected" : ""}
                   >
-                    {/* index starts at 0 → rank = index + 1 */}
                     <td className="rank">#{index + 1}</td>
                     <td>
                       <button
@@ -208,7 +266,8 @@ export default function RHStagiaires() {
                       </button>
                       <div className="text-muted small">{l.email}</div>
                     </td>
-                    <td>{l.projet.titre}</td>
+                    <td>{l.projetTitre}</td>
+                    {/* ★ flat field of the DTO */}
                     <td>
                       {l.niveau}
                       {!l.niveauOk && (
@@ -223,7 +282,6 @@ export default function RHStagiaires() {
                     <td>
                       <div className="score">
                         <div className="score-bar" aria-hidden="true">
-                          {/* inline style: the width depends on the data */}
                           <div
                             className={`score-fill ${l.score < 50 ? "low" : ""}`}
                             style={{ width: `${l.score}%` }}
@@ -247,8 +305,8 @@ export default function RHStagiaires() {
                           size="sm"
                           icon={Check}
                           aria-label={`Accepter ${l.nomCandidate}`}
-                          disabled={l.statut === "ACCEPTEE"}
-                          onClick={() => changerStatut(l.id, "ACCEPTEE")}
+                          disabled={l.statut === "ACCEPTEE" || actionEnCours}
+                          onClick={() => modifierStatut(l.id, "ACCEPTEE")}
                         >
                           Accepter
                         </Button>
@@ -257,8 +315,8 @@ export default function RHStagiaires() {
                           size="sm"
                           icon={X}
                           aria-label={`Refuser ${l.nomCandidate}`}
-                          disabled={l.statut === "REFUSEE"}
-                          onClick={() => changerStatut(l.id, "REFUSEE")}
+                          disabled={l.statut === "REFUSEE" || actionEnCours}
+                          onClick={() => modifierStatut(l.id, "REFUSEE")}
                         >
                           Refuser
                         </Button>
@@ -278,7 +336,7 @@ export default function RHStagiaires() {
           </div>
         </section>
 
-        {/* ===== DETAILS PANEL: explains the score ===== */}
+        {/* ===== DETAILS PANEL ===== */}
         {selection && (
           <aside
             className="card panel split-side"
@@ -296,20 +354,19 @@ export default function RHStagiaires() {
               </button>
             </div>
 
-            {/* dl = description list: perfect for "label: value" pairs */}
             <dl className="detail-list">
               <dt>Email</dt>
               <dd>{selection.email}</dd>
               <dt>Déposée le</dt>
               <dd>{formatDate(selection.dateCandidature)}</dd>
               <dt>Projet</dt>
-              <dd>{selection.projet.titre}</dd>
+              <dd>{selection.projetTitre}</dd>
               <dt>Niveau</dt>
               <dd>
                 {selection.niveau}{" "}
                 {selection.niveauOk
                   ? "(accepté)"
-                  : `(projet : ${selection.projet.niveaux.join(", ")})`}
+                  : `(projet : ${projetSelection?.niveaux.join(", ") ?? "?"})`}
               </dd>
               <dt>Statut</dt>
               <dd>
@@ -320,6 +377,7 @@ export default function RHStagiaires() {
             <div className="form-section">
               <h3>Calcul du score</h3>
               <ul className="check-list">
+                {/* ★ "details" calculated by the backend's ScoreCalculator */}
                 {selection.details.map((d) => (
                   <li key={d.libelle} className={d.possedee ? "ok" : "missing"}>
                     {d.possedee ? (
@@ -327,7 +385,6 @@ export default function RHStagiaires() {
                     ) : (
                       <XCircle size={18} aria-hidden="true" />
                     )}
-                    {/* the text says it too, for screen readers and color-blind users */}
                     {d.libelle} — {d.possedee ? "possédée" : "manquante"}
                     <span className="poids">poids {d.poids}</span>
                   </li>
@@ -351,16 +408,16 @@ export default function RHStagiaires() {
               <Button
                 variant="secondary"
                 icon={Check}
-                disabled={selection.statut === "ACCEPTEE"}
-                onClick={() => changerStatut(selection.id, "ACCEPTEE")}
+                disabled={selection.statut === "ACCEPTEE" || actionEnCours}
+                onClick={() => modifierStatut(selection.id, "ACCEPTEE")}
               >
                 Accepter
               </Button>
               <Button
                 variant="danger"
                 icon={X}
-                disabled={selection.statut === "REFUSEE"}
-                onClick={() => changerStatut(selection.id, "REFUSEE")}
+                disabled={selection.statut === "REFUSEE" || actionEnCours}
+                onClick={() => modifierStatut(selection.id, "REFUSEE")}
               >
                 Refuser
               </Button>
