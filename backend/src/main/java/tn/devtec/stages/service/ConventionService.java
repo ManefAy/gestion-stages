@@ -109,4 +109,12 @@ public class ConventionService {
         return conventionRepository.findById(id)
                 .orElseThrow(() -> new RessourceIntrouvableException("Convention introuvable : " + id));
     }
+    
+    // How many accepted applications are still waiting for a convention
+    @Transactional(readOnly = true)
+    public long compterSansConvention() {
+        return candidatureRepository.findByStatut(StatutCandidature.ACCEPTEE).stream()
+                .filter(c -> !conventionRepository.existsByCandidature(c))
+                .count();
+    }
 }

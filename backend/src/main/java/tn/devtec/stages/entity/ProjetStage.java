@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -17,6 +18,7 @@ import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -69,11 +71,13 @@ public class ProjetStage {
     // ---------- Compétence via association class CompetenceProjet (poids) ----------
     // The weights belong to the project's definition → cascade + orphanRemoval
     @OneToMany(mappedBy = "projet", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
     private List<CompetenceProjet> competences = new ArrayList<>();
 
     // ---------- Composition ◆ ProjetStage —— 0..* Tâche ----------
     // cascade ALL + orphanRemoval = a task lives and dies with its project
     @OneToMany(mappedBy = "projet", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
     private List<Tache> taches = new ArrayList<>();
 
     public ProjetStage(String titre, LocalDate dateDebut, LocalDate dateFin, String objectifs, Mentor mentor) {

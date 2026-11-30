@@ -89,6 +89,13 @@ public class ProjetService {
         // Composition ◆: cascade + orphanRemoval delete the tasks and the weights with it
         projetRepository.delete(p);
     }
+    
+    // One project by its id (404 if it doesn't exist)
+    @Transactional(readOnly = true)
+    public ProjetStage trouver(Long id) {
+        return projetRepository.findById(id)
+                .orElseThrow(() -> new RessourceIntrouvableException("Projet introuvable : " + id));
+    }
 
     // ==================== Validation (business rules) ====================
 
