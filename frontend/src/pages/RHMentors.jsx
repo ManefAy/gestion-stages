@@ -1,15 +1,21 @@
 // RHMentors.jsx — use case "gérer mentors" (actor: Service RH)
+// ★ Mentors (and their counters) now come from the Spring Boot API
 import { useState } from "react";
-import { Plus, Save, Trash2, X, Info } from "lucide-react";
+import { Plus, Save, Trash2, X, Info, RefreshCw } from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
 import Field from "../components/Field";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { useFormulaire } from "../hooks/useFormulaire";
-import { MENTORS } from "../data/mentors";
-import { PROJETS } from "../data/projets";
-import { CANDIDATURES } from "../data/candidatures";
+import { useChargement } from "../hooks/useChargement"; // ★
+import {
+  getMentors,
+  creerMentor,
+  modifierMentor,
+  supprimerMentor,
+} from "../api/rhApi"; // ★
+import { ApiError } from "../api/client"; // ★
 import { initiales } from "../data/comptes";
 import "./rh.css";
 
@@ -21,30 +27,27 @@ const FORM_VIDE = {
   adresse: "",
 };
 
-// Projects supervised by a mentor (association Mentor 1 — 0..* ProjetStage)
-function projetsDe(nomMentor) {
-  return PROJETS.filter((p) => p.mentor === nomMentor);
-}
-
-// Accepted interns on the mentor's projects
-function nbStagiairesDe(nomMentor) {
-  const ids = projetsDe(nomMentor).map((p) => p.id);
-  return CANDIDATURES.filter(
-    (c) => c.statut === "ACCEPTEE" && ids.includes(c.projetId),
-  ).length;
-}
-
 export default function RHMentors() {
-  // ---------- 1) STATE ----------
-  const [mentors, setMentors] = useState(MENTORS);
+  // ---------- 1) DATA FROM THE API ★ ----------
+  // getMentors returns the ARRAY directly → we name it "liste"
+  const {
+    donnees: liste,
+    chargement,
+    erreur,
+    recharger,
+  } = useChargement(getMentors);
+
+  // ---------- 2) STATE ----------
   const [recherche, setRecherche] = useState("");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(null);
+  const [erreurServeur, setErreurServeur] = useState("");
+  const [envoi, setEnvoi] = useState(false);
   const [aSupprimer, setASupprimer] = useState(null);
 
-  // ★ All the form state in one line, thanks to our custom hook
   const f = useFormulaire(FORM_VIDE);
 
-  // ---------- 2) DERIVED DATA ----------
+  // ---------- 3) DERIVED DATA ----------
+  const mentors = liste ?? [];
   const q = recherche.trim().toLowerCase();
   const mentorsFiltres = mentors.filter(
     (m) =>
@@ -52,18 +55,19 @@ export default function RHMentors() {
   );
 
   const mentorEdite = mentors.find((m) => m.id === f.editingId);
-  // Business rule from the multiplicity "1": a mentor with projects can't be deleted
-  const nbProjetsEdite = mentorEdite ? projetsDe(mentorEdite.nom).length : 0;
+  // ★ m.projets = the titles of his projects, sent by the backend
+  const nbProjetsEdite = mentorEdite ? mentorEdite.projets.length : 0;
 
-  // ---------- 3) HANDLERS ----------
+  // ---------- 4) HANDLERS ----------
   function ouvrir(m) {
-    setMessage("");
+    setMessage(null);
+    setErreurServeur("");
     f.ouvrirModification(m.id, {
       nom: m.nom,
       specialite: m.specialite,
-      email: m.email,
-      telephone: m.telephone,
-      adresse: m.adresse,
+      email: m.email ?? "",
+      telephone: m.telephone ?? "",
+      adresse: m.adresse ?? "",
     });
   }
 
@@ -74,19 +78,20 @@ export default function RHMentors() {
     if (form.specialite.trim() === "")
       e.specialite = "La spécialité est obligatoire.";
     if (!/^\S+@\S+\.\S+$/.test(form.email)) e.email = "Entrez un email valide.";
-    // Optional "+", then 8 to 15 digits or spaces, e.g. "+216 74 000 101"
     if (!/^\+?[0-9 ]{8,15}$/.test(form.telephone))
       e.telephone = "Ex. +216 74 000 101";
     f.setErrors(e);
     return Object.keys(e).length === 0;
   }
 
-  function handleSubmit(event) {
+  // ★ async: create or modify through the API
+  async function handleSubmit(event) {
     event.preventDefault();
+    setErreurServeur("");
     if (!validate()) return;
 
-    // Clean the text values: trim every field
-    const donnees = {
+    // Same shape as the backend's MentorRequest
+    const corps = {
       nom: f.form.nom.trim(),
       specialite: f.form.specialite.trim(),
       email: f.form.email.trim(),
@@ -94,30 +99,73 @@ export default function RHMentors() {
       adresse: f.form.adresse.trim(),
     };
 
-    if (!f.enModification) {
-      // A new mentor has no account yet: the ADMIN creates it (gérer comptes)
-      const nouveau = { id: Date.now(), ...donnees, login: null };
-      setMentors([...mentors, nouveau]);
-      f.setEditingId(nouveau.id); // stay open in edit mode
-      setMessage(
-        `Mentor « ${nouveau.nom} » ajouté. Demandez à l'administrateur de créer son compte.`,
-      );
-    } else {
-      setMentors(
-        mentors.map((m) => (m.id === f.editingId ? { ...m, ...donnees } : m)),
-      );
-      setMessage("Informations enregistrées.");
+    setEnvoi(true);
+    try {
+      if (!f.enModification) {
+        const nouveau = await creerMentor(corps);
+        f.setEditingId(nouveau.id); // stay open, now editing the new mentor
+        setMessage({
+          type: "success",
+          texte: `Mentor « ${nouveau.nom} » ajouté. Demandez à l'administrateur de créer son compte.`,
+        });
+      } else {
+        await modifierMentor(f.editingId, corps);
+        setMessage({ type: "success", texte: "Informations enregistrées." });
+      }
+      recharger({ silencieux: true }); // ★ refresh the cards
+    } catch (e) {
+      if (e instanceof ApiError && Object.keys(e.champs).length > 0) {
+        f.setErrors(e.champs); // same field names: nom, specialite, email, telephone, adresse
+      } else {
+        setErreurServeur(e.message);
+      }
+    } finally {
+      setEnvoi(false);
     }
   }
 
-  function confirmerSuppression() {
-    setMentors(mentors.filter((m) => m.id !== aSupprimer.id));
-    f.fermer();
-    setMessage(`Mentor « ${aSupprimer.nom} » supprimé.`);
+  // ★ async: delete through the API
+  async function confirmerSuppression() {
+    const mentor = aSupprimer;
     setASupprimer(null);
+    try {
+      await supprimerMentor(mentor.id);
+      f.fermer();
+      setMessage({
+        type: "success",
+        texte: `Mentor « ${mentor.nom} » supprimé.`,
+      });
+      recharger({ silencieux: true });
+    } catch (e) {
+      // e.g. "Ce mentor encadre 2 projet(s) : réaffectez-les avant de le supprimer."
+      setMessage({ type: "error", texte: e.message });
+    }
   }
 
-  // ---------- 4) DISPLAY ----------
+  // ---------- 5) LOADING / ERROR ★ ----------
+  if (chargement) {
+    return (
+      <p className="page-state" role="status">
+        Chargement des mentors…
+      </p>
+    );
+  }
+  if (erreur) {
+    return (
+      <div className="page-state" role="alert">
+        <p className="alert-error">{erreur}</p>
+        <Button
+          variant="secondary"
+          icon={RefreshCw}
+          onClick={() => recharger()}
+        >
+          Réessayer
+        </Button>
+      </div>
+    );
+  }
+
+  // ---------- 6) DISPLAY ----------
   return (
     <>
       <PageHeader
@@ -127,7 +175,8 @@ export default function RHMentors() {
           <Button
             icon={Plus}
             onClick={() => {
-              setMessage("");
+              setMessage(null);
+              setErreurServeur("");
               f.ouvrirCreation();
             }}
           >
@@ -137,13 +186,24 @@ export default function RHMentors() {
       />
 
       {message && (
-        <div className="alert-success" role="status">
-          {message}
+        <div
+          className={
+            message.type === "success" ? "alert-success" : "alert-error"
+          }
+          role={message.type === "success" ? "status" : "alert"}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: "var(--space-4)",
+          }}
+        >
+          {message.texte}
           <button
             type="button"
             className="icon-btn"
             aria-label="Fermer le message"
-            onClick={() => setMessage("")}
+            onClick={() => setMessage(null)}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -177,7 +237,6 @@ export default function RHMentors() {
             {mentorsFiltres.map((m) => {
               const selected = f.ouvert && m.id === f.editingId;
               return (
-                // The whole card is ONE button → keyboard and screen-reader friendly
                 <button
                   key={m.id}
                   type="button"
@@ -196,10 +255,10 @@ export default function RHMentors() {
                   </span>
                   <span className="mentor-stats">
                     <span>
-                      <b>{projetsDe(m.nom).length}</b> projet(s)
+                      <b>{m.projets.length}</b> projet(s)
                     </span>
                     <span>
-                      <b>{nbStagiairesDe(m.nom)}</b> stagiaire(s)
+                      <b>{m.nbStagiaires}</b> stagiaire(s)
                     </span>
                   </span>
                   {m.login ? (
@@ -277,7 +336,12 @@ export default function RHMentors() {
                 aria-invalid={f.errors.telephone ? "true" : "false"}
               />
             </Field>
-            <Field label="Adresse" id="m-adr" hint="Facultatif">
+            <Field
+              label="Adresse"
+              id="m-adr"
+              hint="Facultatif"
+              error={f.errors.adresse}
+            >
               <input
                 id="m-adr"
                 name="adresse"
@@ -287,7 +351,6 @@ export default function RHMentors() {
               />
             </Field>
 
-            {/* Projects supervised (read only here: the mentor manages them himself) */}
             {mentorEdite && (
               <div className="form-section">
                 <h3>Projets encadrés ({nbProjetsEdite})</h3>
@@ -297,9 +360,9 @@ export default function RHMentors() {
                   </p>
                 ) : (
                   <ul className="task-list">
-                    {projetsDe(mentorEdite.nom).map((p) => (
-                      <li key={p.id} style={{ padding: 12 }}>
-                        {p.titre}
+                    {mentorEdite.projets.map((titre) => (
+                      <li key={titre} style={{ padding: 12 }}>
+                        {titre}
                       </li>
                     ))}
                   </ul>
@@ -307,7 +370,6 @@ export default function RHMentors() {
               </div>
             )}
 
-            {/* Explain WHY delete is blocked, right next to the button */}
             {f.enModification && nbProjetsEdite > 0 && (
               <div className="note" style={{ margin: 0 }}>
                 <Info size={18} aria-hidden="true" />
@@ -315,6 +377,12 @@ export default function RHMentors() {
                   Ce mentor encadre {nbProjetsEdite} projet(s). Chaque projet
                   doit avoir un mentor : réaffectez-les avant de le supprimer.
                 </span>
+              </div>
+            )}
+
+            {erreurServeur && (
+              <div className="alert-error" role="alert">
+                {erreurServeur}
               </div>
             )}
 
@@ -329,8 +397,12 @@ export default function RHMentors() {
                   Supprimer
                 </Button>
               )}
-              <Button type="submit" icon={Save}>
-                {f.enModification ? "Enregistrer" : "Ajouter"}
+              <Button type="submit" icon={Save} disabled={envoi}>
+                {envoi
+                  ? "Enregistrement…"
+                  : f.enModification
+                    ? "Enregistrer"
+                    : "Ajouter"}
               </Button>
             </div>
           </form>

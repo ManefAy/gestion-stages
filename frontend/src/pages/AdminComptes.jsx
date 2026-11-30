@@ -1,16 +1,29 @@
 // AdminComptes.jsx — use case "gérer comptes" (actor: Administrateur)
+// ★ Accounts now come from the Spring Boot API (MySQL)
 import { useState } from "react";
-import { Plus, Pencil, Trash2, X, Save } from "lucide-react";
+import { Plus, Pencil, Trash2, X, Save, RefreshCw } from "lucide-react";
 import PageHeader from "../components/PageHeader";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
 import Field from "../components/Field";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { COMPTES, ROLE_LABELS, initiales } from "../data/comptes";
+import { ROLE_LABELS, initiales } from "../data/comptes";
+import {
+  chargerComptes,
+  creerCompte,
+  modifierCompte,
+  supprimerCompte,
+} from "../api/adminApi"; // ★
+import { ApiError } from "../api/client"; // ★
+import { useChargement } from "../hooks/useChargement"; // ★
 
-// Empty form, used when creating a new account
+// ★ The API uses "RH" / "MENTOR" (uppercase enum). ROLE_LABELS has lowercase keys → convert
+const libelleRole = (role) => ROLE_LABELS[role.toLowerCase()];
+
+// mentorExistantId: '' = create a NEW mentor, otherwise the id of an existing mentor (as text)
 const FORM_VIDE = {
-  role: "mentor",
+  role: "MENTOR",
+  mentorExistantId: "",
   nom: "",
   specialite: "",
   login: "",
@@ -19,26 +32,26 @@ const FORM_VIDE = {
 };
 
 export default function AdminComptes() {
-  // ---------- 1) STATE ----------
-  // The list of accounts. We start from the fake data, WITHOUT the admin account
-  // (the admin manages RH and Mentor accounts, not himself).
-  // Function form: the filter runs only once, at the first render (React tip from the skill).
-  const [comptes, setComptes] = useState(() =>
-    COMPTES.filter((c) => c.role !== "admin"),
-  );
+  // ---------- 1) DATA FROM THE API ★ ----------
+  const { donnees, chargement, erreur, recharger } =
+    useChargement(chargerComptes);
 
+  // ---------- 2) STATE ----------
   const [recherche, setRecherche] = useState("");
   const [roleFiltre, setRoleFiltre] = useState("tous");
-
   const [formOuvert, setFormOuvert] = useState(false);
-  const [editingId, setEditingId] = useState(null); // null = creating, a number = editing
-  const [form, setForm] = useState(FORM_VIDE); // ALL the fields in one object
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(FORM_VIDE);
   const [errors, setErrors] = useState({});
+  const [erreurServeur, setErreurServeur] = useState(""); // ★ business error inside the form
+  const [envoi, setEnvoi] = useState(false); // ★ request in progress
+  const [message, setMessage] = useState(null); // ★ { type, texte }
+  const [aSupprimer, setASupprimer] = useState(null);
 
-  const [message, setMessage] = useState(""); // success message
-  const [aSupprimer, setASupprimer] = useState(null); // account waiting for confirmation
+  // ---------- 3) DERIVED DATA ----------
+  const comptes = donnees?.comptes ?? [];
+  const mentorsSansCompte = donnees?.mentorsSansCompte ?? [];
 
-  // ---------- 2) DERIVED DATA ----------
   const q = recherche.trim().toLowerCase();
   const comptesFiltres = comptes.filter((c) => {
     const okRole = roleFiltre === "tous" || c.role === roleFiltre;
@@ -46,17 +59,26 @@ export default function AdminComptes() {
     return okRole && okTexte;
   });
 
-  const enModification = editingId !== null; // easier to read than "editingId !== null" everywhere
+  const enModification = editingId !== null;
+  // ★ Are we linking the new account to an EXISTING mentor?
+  const lierMentorExistant =
+    form.role === "MENTOR" && !enModification && form.mentorExistantId !== "";
 
-  // ---------- 3) HANDLERS ----------
-
-  // ONE function for every field: it uses the input's "name" attribute
-  // to know which property of "form" to update.
+  // ---------- 4) HANDLERS ----------
   function handleChange(e) {
     const { name, value, type, checked } = e.target;
+    setForm({ ...form, [name]: type === "checkbox" ? checked : value });
+  }
+
+  // ★ Choosing an existing mentor fills his name and specialty automatically
+  function choisirMentorExistant(e) {
+    const id = e.target.value; // a string ('' or "4")
+    const m = mentorsSansCompte.find((x) => String(x.id) === id);
     setForm({
-      ...form, // copy all the other fields
-      [name]: type === "checkbox" ? checked : value, // replace only this one
+      ...form,
+      mentorExistantId: id,
+      nom: m ? m.nom : "",
+      specialite: m ? m.specialite : "",
     });
   }
 
@@ -64,42 +86,38 @@ export default function AdminComptes() {
     setEditingId(null);
     setForm(FORM_VIDE);
     setErrors({});
-    setMessage("");
+    setErreurServeur("");
+    setMessage(null);
     setFormOuvert(true);
   }
 
   function ouvrirModification(compte) {
     setEditingId(compte.id);
-    // Fill the form with the account's values. Password stays empty:
-    // we never show an existing password, the admin can only set a new one.
     setForm({
       role: compte.role,
+      mentorExistantId: "",
       nom: compte.nom,
-      specialite: compte.specialite || "",
+      specialite: compte.specialite ?? "",
       login: compte.login,
-      mdp: "",
+      mdp: "", // never shown: empty = keep the current one
       actif: compte.actif,
     });
     setErrors({});
-    setMessage("");
+    setErreurServeur("");
+    setMessage(null);
     setFormOuvert(true);
   }
 
+  // Comfort validation (the backend checks everything again)
   function validate() {
     const e = {};
     if (form.nom.trim() === "") e.nom = "Le nom est obligatoire.";
-    if (form.role === "mentor" && form.specialite.trim() === "") {
+    if (form.role === "MENTOR" && form.specialite.trim() === "") {
       e.specialite = "La spécialité est obligatoire pour un mentor.";
     }
     if (!/^[a-z0-9.-]{3,}$/.test(form.login)) {
       e.login = "Au moins 3 caractères : minuscules, chiffres, point ou tiret.";
-    } else if (
-      comptes.some((c) => c.login === form.login && c.id !== editingId)
-    ) {
-      // Unique login (but the account we're editing can keep its own)
-      e.login = "Ce login est déjà utilisé.";
     }
-    // Password: required when creating, optional when editing (empty = unchanged)
     if (!enModification && form.mdp.length < 6) {
       e.mdp = "Au moins 6 caractères.";
     } else if (enModification && form.mdp !== "" && form.mdp.length < 6) {
@@ -109,48 +127,90 @@ export default function AdminComptes() {
     return Object.keys(e).length === 0;
   }
 
-  function handleSubmit(event) {
+  // ★ async: create or modify through the API
+  async function handleSubmit(event) {
     event.preventDefault();
+    setErreurServeur("");
     if (!validate()) return;
 
-    // Clean values shared by create and edit
-    const donnees = {
+    // Same shape as the backend's CompteRequest
+    const corps = {
       role: form.role,
       nom: form.nom.trim(),
+      specialite: form.role === "MENTOR" ? form.specialite.trim() : null,
       login: form.login,
+      mdp: form.mdp,
       actif: form.actif,
-      // a specialty only makes sense for a mentor
-      specialite: form.role === "mentor" ? form.specialite.trim() : undefined,
+      mentorExistantId: lierMentorExistant
+        ? Number(form.mentorExistantId)
+        : null, // "4" → 4
     };
 
-    if (!enModification) {
-      // CREATE → new array = old array + new object (never comptes.push!)
-      const nouveau = { id: Date.now(), ...donnees, mdp: form.mdp };
-      setComptes([...comptes, nouveau]);
-      setMessage(`Compte « ${nouveau.login} » créé.`);
-    } else {
-      // UPDATE → map: replace only the account with the same id
-      setComptes(
-        comptes.map((c) =>
-          c.id === editingId
-            ? { ...c, ...donnees, mdp: form.mdp || c.mdp } // keep the old password if empty
-            : c,
-        ),
-      );
-      setMessage(`Compte « ${form.login} » modifié.`);
+    setEnvoi(true);
+    try {
+      const resultat = enModification
+        ? await modifierCompte(editingId, corps)
+        : await creerCompte(corps);
+
+      setMessage({
+        type: "success",
+        texte: `Compte « ${resultat.login} » ${enModification ? "modifié" : "créé"}.`,
+      });
+      setFormOuvert(false);
+      setEditingId(null);
+      recharger({ silencieux: true }); // ★ refresh the list (and the "sans compte" mentors)
+    } catch (e) {
+      if (e instanceof ApiError && Object.keys(e.champs).length > 0) {
+        setErrors(e.champs); // same field names as our form (nom, login, mdp...)
+      } else {
+        setErreurServeur(e.message); // e.g. "Ce login est déjà utilisé."
+      }
+    } finally {
+      setEnvoi(false);
     }
-    setFormOuvert(false);
   }
 
-  function confirmerSuppression() {
-    // DELETE → filter: keep every account EXCEPT this one
-    setComptes(comptes.filter((c) => c.id !== aSupprimer.id));
-    if (editingId === aSupprimer.id) setFormOuvert(false); // its form was open → close it
-    setMessage(`Compte « ${aSupprimer.login} » supprimé.`);
-    setASupprimer(null); // closes the dialog
+  // ★ async: delete through the API
+  async function confirmerSuppression() {
+    const compte = aSupprimer;
+    setASupprimer(null);
+    try {
+      await supprimerCompte(compte.id);
+      if (editingId === compte.id) setFormOuvert(false);
+      setMessage({
+        type: "success",
+        texte: `Compte « ${compte.login} » supprimé.`,
+      });
+      recharger({ silencieux: true }); // a deleted mentor account → he's back in "sans compte"
+    } catch (e) {
+      setMessage({ type: "error", texte: e.message });
+    }
   }
 
-  // ---------- 4) DISPLAY ----------
+  // ---------- 5) LOADING / ERROR ★ ----------
+  if (chargement) {
+    return (
+      <p className="page-state" role="status">
+        Chargement des comptes…
+      </p>
+    );
+  }
+  if (erreur) {
+    return (
+      <div className="page-state" role="alert">
+        <p className="alert-error">{erreur}</p>
+        <Button
+          variant="secondary"
+          icon={RefreshCw}
+          onClick={() => recharger()}
+        >
+          Réessayer
+        </Button>
+      </div>
+    );
+  }
+
+  // ---------- 6) DISPLAY ----------
   return (
     <>
       <PageHeader
@@ -163,15 +223,25 @@ export default function AdminComptes() {
         }
       />
 
-      {/* Success message with a close button */}
       {message && (
-        <div className="alert-success" role="status">
-          {message}
+        <div
+          className={
+            message.type === "success" ? "alert-success" : "alert-error"
+          }
+          role={message.type === "success" ? "status" : "alert"}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: "var(--space-4)",
+          }}
+        >
+          {message.texte}
           <button
             type="button"
             className="icon-btn"
             aria-label="Fermer le message"
-            onClick={() => setMessage("")}
+            onClick={() => setMessage(null)}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -179,7 +249,7 @@ export default function AdminComptes() {
       )}
 
       <div className="split">
-        {/* ===== LIST (Read) ===== */}
+        {/* ===== LIST ===== */}
         <section
           className="table-card split-main"
           aria-label="Liste des comptes"
@@ -206,8 +276,8 @@ export default function AdminComptes() {
               onChange={(e) => setRoleFiltre(e.target.value)}
             >
               <option value="tous">Tous les rôles</option>
-              <option value="rh">Agent RH</option>
-              <option value="mentor">Mentor</option>
+              <option value="RH">Agent RH</option>
+              <option value="MENTOR">Mentor</option>
             </select>
             <span className="text-muted">
               {comptesFiltres.length} compte(s)
@@ -255,8 +325,8 @@ export default function AdminComptes() {
                     </td>
                     <td className="text-muted">{c.login}</td>
                     <td>
-                      <Badge tone={c.role === "mentor" ? "info" : "neutral"}>
-                        {ROLE_LABELS[c.role]}
+                      <Badge tone={c.role === "MENTOR" ? "info" : "neutral"}>
+                        {libelleRole(c.role)}
                       </Badge>
                     </td>
                     <td>
@@ -266,7 +336,6 @@ export default function AdminComptes() {
                     </td>
                     <td>
                       <div className="cell-actions">
-                        {/* aria-label gives the full context: "Modifier Ahmed Karray" */}
                         <Button
                           variant="secondary"
                           size="sm"
@@ -289,8 +358,6 @@ export default function AdminComptes() {
                     </td>
                   </tr>
                 ))}
-
-                {/* Empty state inside the table */}
                 {comptesFiltres.length === 0 && (
                   <tr>
                     <td colSpan={5} className="table-empty">
@@ -303,7 +370,7 @@ export default function AdminComptes() {
           </div>
         </section>
 
-        {/* ===== FORM (Create / Update) — only if open ===== */}
+        {/* ===== FORM ===== */}
         {formOuvert && (
           <form
             className="card panel split-side"
@@ -324,7 +391,7 @@ export default function AdminComptes() {
               </button>
             </div>
 
-            {/* {XOR}: exactly ONE holder type → radio buttons */}
+            {/* {XOR}: exactly ONE holder type */}
             <fieldset className="group">
               <legend>Titulaire du compte</legend>
               <div className="choices">
@@ -332,8 +399,8 @@ export default function AdminComptes() {
                   <input
                     type="radio"
                     name="role"
-                    value="rh"
-                    checked={form.role === "rh"}
+                    value="RH"
+                    checked={form.role === "RH"}
                     onChange={handleChange}
                     disabled={enModification}
                   />
@@ -343,8 +410,8 @@ export default function AdminComptes() {
                   <input
                     type="radio"
                     name="role"
-                    value="mentor"
-                    checked={form.role === "mentor"}
+                    value="MENTOR"
+                    checked={form.role === "MENTOR"}
                     onChange={handleChange}
                     disabled={enModification}
                   />
@@ -358,6 +425,31 @@ export default function AdminComptes() {
               )}
             </fieldset>
 
+            {/* ★ "Compte à créer": link an existing mentor (only when creating a mentor account) */}
+            {form.role === "MENTOR" &&
+              !enModification &&
+              mentorsSansCompte.length > 0 && (
+                <Field
+                  label="Mentor"
+                  id="f-mentor"
+                  hint="Choisissez un mentor ajouté par le service RH, ou créez-en un nouveau."
+                >
+                  <select
+                    id="f-mentor"
+                    className="input"
+                    value={form.mentorExistantId}
+                    onChange={choisirMentorExistant}
+                  >
+                    <option value="">Nouveau mentor</option>
+                    {mentorsSansCompte.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.nom} — {m.specialite}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+
             <Field label="Nom et prénom" id="f-nom" error={errors.nom}>
               <input
                 id="f-nom"
@@ -365,12 +457,12 @@ export default function AdminComptes() {
                 className="input"
                 value={form.nom}
                 onChange={handleChange}
+                readOnly={lierMentorExistant} // filled from the chosen mentor
                 aria-invalid={errors.nom ? "true" : "false"}
               />
             </Field>
 
-            {/* Only for a mentor (attribute "specialite" of class Mentor) */}
-            {form.role === "mentor" && (
+            {form.role === "MENTOR" && (
               <Field
                 label="Spécialité"
                 id="f-spe"
@@ -383,6 +475,7 @@ export default function AdminComptes() {
                   className="input"
                   value={form.specialite}
                   onChange={handleChange}
+                  readOnly={lierMentorExistant}
                   aria-invalid={errors.specialite ? "true" : "false"}
                 />
               </Field>
@@ -441,14 +534,23 @@ export default function AdminComptes() {
               Compte actif
             </label>
 
-            <Button type="submit" icon={Save}>
-              {enModification ? "Enregistrer" : "Créer le compte"}
+            {erreurServeur && (
+              <div className="alert-error" role="alert">
+                {erreurServeur}
+              </div>
+            )}
+
+            <Button type="submit" icon={Save} disabled={envoi}>
+              {envoi
+                ? "Enregistrement…"
+                : enModification
+                  ? "Enregistrer"
+                  : "Créer le compte"}
             </Button>
           </form>
         )}
       </div>
 
-      {/* Confirmation before delete. "open" is true when an account is waiting. */}
       <ConfirmDialog
         open={aSupprimer !== null}
         title="Supprimer ce compte ?"

@@ -31,11 +31,16 @@ export function useChargement(charger) {
     };
   }, [charger, version]); // re-run if the function or the version changes
 
-  // Load again (e.g. "Réessayer" button, or after a change)
-  function recharger() {
-    setChargement(true);
-    setErreur("");
-    setVersion((v) => v + 1); // changing "version" re-runs the useEffect
+  // Load again.
+  //  - recharger()                       → shows "Chargement…" (e.g. "Réessayer" button)
+  //  - recharger({ silencieux: true })   → refreshes in the background (after a create/edit/delete)
+  // "= {}" : if called with no argument, use an empty object → silencieux = false
+  function recharger({ silencieux = false } = {}) {
+    if (!silencieux) {
+      setChargement(true);
+      setErreur("");
+    }
+    setVersion((v) => v + 1); // re-runs the useEffect → new request
   }
 
   // setDonnees is also returned: a page can update the list locally after an action

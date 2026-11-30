@@ -45,3 +45,10 @@ export async function chargerConventions() {
   ]);
   return { conventions, aGenerer: aGenerer.nombre, session };
 }
+
+// ==================== gérer mentors ====================
+
+export const getMentors = () => api.get('/rh/mentors');
+export const creerMentor = (mentor) => api.post('/rh/mentors', mentor);
+export const modifierMentor = (id, mentor) => api.put(`/rh/mentors/${id}`, mentor);
+export const supprimerMentor = (id) => api.delete(`/rh/mentors/${id}`);
