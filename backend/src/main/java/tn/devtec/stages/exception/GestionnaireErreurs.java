@@ -71,6 +71,12 @@ public class GestionnaireErreurs {
         log.error("Erreur inattendue", e);
         return reponse(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur.", Map.of());
     }
+    
+    // Login refused → 401 (not authenticated)
+    @ExceptionHandler(AuthentificationException.class)
+    public ResponseEntity<ErreurResponse> authentification(AuthentificationException e) {
+        return reponse(HttpStatus.UNAUTHORIZED, e.getMessage(), Map.of());
+    }
 
     // Builds the response: HTTP status + ErreurResponse body
     private ResponseEntity<ErreurResponse> reponse(HttpStatus status, String message, Map<String, String> champs) {

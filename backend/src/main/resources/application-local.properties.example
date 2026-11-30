@@ -1,2 +1,4 @@
 # Copy this file as "application-local.properties" and put your MySQL password
 spring.datasource.password=CHANGE_ME
+# Generate a random 32-byte key in Base64 (see README) and paste it here
+app.jwt.secret=CHANGE_ME

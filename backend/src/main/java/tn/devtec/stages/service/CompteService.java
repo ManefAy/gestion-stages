@@ -2,6 +2,7 @@ package tn.devtec.stages.service;
 
 import java.util.List;
 
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +25,7 @@ public class CompteService {
     private final CompteRepository compteRepository;
     private final AgentRHRepository agentRHRepository;
     private final MentorRepository mentorRepository;
+    private final PasswordEncoder passwordEncoder;
 
     // An account + the name of its holder (what the admin table shows)
     public record CompteAvecTitulaire(Compte compte, String nom, String specialite) {
@@ -56,7 +58,7 @@ public class CompteService {
             throw new RegleMetierException("Le mot de passe est obligatoire à la création.");
         }
 
-        Compte compte = new Compte(d.login(), d.mdp(), d.role());
+        Compte compte = new Compte(d.login(), passwordEncoder.encode(d.mdp()), d.role());
         compte.setActif(d.actif());
         compte = compteRepository.save(compte);
 
@@ -107,7 +109,7 @@ public class CompteService {
         c.setActif(d.actif());
         // Empty password = keep the current one (same behavior as the React form)
         if (d.mdp() != null && !d.mdp().isBlank()) {
-            c.setMdp(d.mdp());
+            c.setMdp(passwordEncoder.encode(d.mdp()));
         }
 
         // Update the holder's name (and specialty for a mentor)

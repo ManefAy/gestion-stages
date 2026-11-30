@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +46,7 @@ public class DataInitializer implements CommandLineRunner {
     private final ProjetStageRepository projetRepository;
     private final CandidatureRepository candidatureRepository;
     private final ConventionStageRepository conventionRepository;
+    private final PasswordEncoder passwordEncoder; // BCrypt (from SecurityConfig)
 
     // Lookup tables to find an object by its name while creating the data
     private final Map<String, Competence> competences = new HashMap<>();
@@ -84,10 +86,10 @@ public class DataInitializer implements CommandLineRunner {
     // ---------- 2) Accounts, RH agents, mentors (comptes.js + mentors.js) ----------
     private Map<String, Mentor> creerComptesEtPersonnes() {
         // ⚠️ Clear passwords for now — hashed with BCrypt in Step 7
-        compteRepository.save(new Compte("admin", "admin123", Role.ADMIN));
+        compteRepository.save(new Compte("admin", passwordEncoder.encode("admin123"), Role.ADMIN));
 
-        Compte cTrabelsi = compteRepository.save(new Compte("a.trabelsi", "rh123", Role.RH));
-        Compte cBelhaj = new Compte("n.belhaj", "rh456", Role.RH);
+        Compte cTrabelsi = compteRepository.save(new Compte("a.trabelsi", passwordEncoder.encode("rh123"), Role.RH));
+        Compte cBelhaj = new Compte("n.belhaj", passwordEncoder.encode("rh456"), Role.RH);
         cBelhaj.setActif(false);                       // disabled account (to test the login)
         cBelhaj = compteRepository.save(cBelhaj);
 
@@ -112,7 +114,7 @@ public class DataInitializer implements CommandLineRunner {
                                String adresse, String login, String mdp) {
         Mentor m = new Mentor(nom, specialite, email, tel, adresse);
         if (login != null) {
-            m.setCompte(compteRepository.save(new Compte(login, mdp, Role.MENTOR)));
+            m.setCompte(compteRepository.save(new Compte(login, passwordEncoder.encode(mdp), Role.MENTOR)));
         }
         return mentorRepository.save(m);
     }
