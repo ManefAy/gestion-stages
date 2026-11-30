@@ -1,50 +1,60 @@
 // Catalogue.jsx — use case "soumettre candidature" (actor: Candidat)
+// ★ The data now comes from the Spring Boot API (MySQL)
 import { useState, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Code2, Search, Send, CheckCircle2 } from "lucide-react";
+import { Code2, Search, Send, CheckCircle2, RefreshCw } from "lucide-react";
 import ProjectCard from "../components/ProjectCard";
 import Field from "../components/Field";
 import Button from "../components/Button";
-import {
-  PROJETS,
-  NIVEAUX,
-  COMPETENCES,
-  SESSION,
-  formatDate,
-  sessionOuverte,
-} from "../data/projets";
+import { formatDate } from "../data/projets"; // ★ only the helper is still used
+import { chargerCatalogue, soumettreCandidature } from "../api/catalogueApi"; // ★
+import { ApiError } from "../api/client"; // ★
+import { useChargement } from "../hooks/useChargement"; // ★
 import "../components/ui.css";
 import "./catalogue.css";
 
+// ★ Backend field name → our form field name (to show server errors under the right field)
+const CHAMPS_SERVEUR = {
+  nomCandidate: "nom",
+  email: "email",
+  projetId: "projet",
+  niveau: "niveau",
+  competences: "competences",
+};
+
 export default function Catalogue() {
-  // ---------- 1) STATE ----------
-  // Filters of the catalogue
+  // ---------- 1) DATA FROM THE API ★ ----------
+  const { donnees, chargement, erreur, recharger } =
+    useChargement(chargerCatalogue);
+
+  // ---------- 2) STATE (same as before) ----------
   const [niveauFiltre, setNiveauFiltre] = useState("Tous");
   const [recherche, setRecherche] = useState("");
-
-  // The chosen project (we store its id, not the whole object)
   const [selectedId, setSelectedId] = useState(null);
 
-  // Fields of the Candidature (class diagram)
   const [nom, setNom] = useState("");
   const [email, setEmail] = useState("");
   const [niveau, setNiveau] = useState("");
-  const [competences, setCompetences] = useState([]); // array of skill labels
+  const [competences, setCompetences] = useState([]); // the skills the candidate CHECKED
 
   const [errors, setErrors] = useState({});
-  const [envoye, setEnvoye] = useState(false); // true after a successful submit
+  const [envoye, setEnvoye] = useState(false);
+  const [envoiEnCours, setEnvoiEnCours] = useState(false); // ★ while the POST is running
+  const [erreurServeur, setErreurServeur] = useState(""); // ★ business error from the backend
 
-  // useRef = a "pointer" to a real HTML element, here the form zone
   const formRef = useRef(null);
 
-  // ---------- 2) DERIVED DATA (computed at each render, never stored) ----------
-  const q = recherche.trim().toLowerCase();
+  // ---------- 3) DERIVED DATA ----------
+  // ★ "?? []" : while loading, donnees is null → use empty lists
+  const projets = donnees?.projets ?? [];
+  const listeNiveaux = donnees?.niveaux ?? [];
+  const listeCompetences = donnees?.competences ?? []; // ALL the skills (≠ "competences" = checked ones)
+  const session = donnees?.session;
 
-  const projetsFiltres = PROJETS.filter((p) => {
-    // Keep the project if it matches the level filter...
+  const q = recherche.trim().toLowerCase();
+  const projetsFiltres = projets.filter((p) => {
     const okNiveau =
       niveauFiltre === "Tous" || p.niveaux.includes(niveauFiltre);
-    // ...AND the search text (in the title or in one of its skills)
     const okRecherche =
       q === "" ||
       p.titre.toLowerCase().includes(q) ||
@@ -52,81 +62,108 @@ export default function Catalogue() {
     return okNiveau && okRecherche;
   });
 
-  // The selected project object (or undefined if none)
-  const projetChoisi = PROJETS.find((p) => p.id === selectedId);
+  const projetChoisi = projets.find((p) => p.id === selectedId);
 
-  const ouverte = sessionOuverte();
-
-  // ---------- 3) EVENT HANDLERS ----------
-
+  // ---------- 4) HANDLERS ----------
   function choisirProjet(id) {
     setSelectedId(id);
     setEnvoye(false);
-    // Scroll to the form. If the user prefers less motion, jump instantly.
     const reduce = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
     formRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth" });
   }
 
-  // Add the skill if absent, remove it if present
   function toggleCompetence(libelle) {
-    setCompetences(
-      (prev) =>
-        prev.includes(libelle)
-          ? prev.filter((c) => c !== libelle) // remove
-          : [...prev, libelle], // add (new array, never .push on state!)
+    setCompetences((prev) =>
+      prev.includes(libelle)
+        ? prev.filter((c) => c !== libelle)
+        : [...prev, libelle],
     );
   }
 
+  // Client validation = COMFORT (instant feedback). The backend checks everything again.
   function validate() {
     const e = {};
     if (!projetChoisi) e.projet = "Choisissez un projet dans le catalogue.";
     if (nom.trim() === "") e.nom = "Le nom est obligatoire.";
-    // Simple email check: something@something.something
     if (!/^\S+@\S+\.\S+$/.test(email)) e.email = "Entrez un email valide.";
     if (niveau === "") {
       e.niveau = "Choisissez votre niveau d'études.";
     } else if (projetChoisi && !projetChoisi.niveaux.includes(niveau)) {
       e.niveau = `Ce projet est ouvert aux niveaux : ${projetChoisi.niveaux.join(", ")}.`;
     }
-    // Multiplicity 1..* in the class diagram → at least one skill
     if (competences.length === 0)
       e.competences = "Cochez au moins une compétence.";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
 
-  function handleSubmit(event) {
+  // ★ async: we WAIT for the server's answer
+  async function handleSubmit(event) {
     event.preventDefault();
+    setErreurServeur("");
     if (!validate()) return;
 
-    // The object we would send to the backend = one "Candidature"
-    const candidature = {
-      nomCandidate: nom.trim(),
-      email: email.trim(),
-      dateCandidature: new Date().toISOString().slice(0, 10),
-      statut: "EN_ATTENTE", // StatutCandidature: always "en attente" at the start
-      niveau, // association → NiveauEtudes
-      competences, // association → Compétence (1..*)
-      projetId: projetChoisi.id, // association → ProjetStage
-      // no "score": it's derived (/score), calculated by the system later
-    };
-    console.log("Candidature envoyée :", candidature); // open the console (F12) to see it
+    setEnvoiEnCours(true);
+    try {
+      // Same shape as the backend's CandidatureRequest
+      await soumettreCandidature({
+        nomCandidate: nom.trim(),
+        email: email.trim(),
+        projetId: projetChoisi.id,
+        niveau,
+        competences,
+      });
 
-    setEnvoye(true);
-    // Empty the form for a possible next application
-    setNom("");
-    setEmail("");
-    setNiveau("");
-    setCompetences([]);
-    setErrors({});
+      // Success: only if the server said OK (201)
+      setEnvoye(true);
+      setNom("");
+      setEmail("");
+      setNiveau("");
+      setCompetences([]);
+      setErrors({});
+    } catch (e) {
+      if (e instanceof ApiError && Object.keys(e.champs).length > 0) {
+        // Validation errors (@Valid) → under each field
+        const erreursChamps = {};
+        for (const [champ, message] of Object.entries(e.champs)) {
+          erreursChamps[CHAMPS_SERVEUR[champ] ?? champ] = message;
+        }
+        setErrors(erreursChamps);
+      } else {
+        // Business rule (RegleMetierException) or server unreachable → one message
+        setErreurServeur(e.message);
+      }
+    } finally {
+      setEnvoiEnCours(false); // in ALL cases, success or error
+    }
   }
 
-  // ---------- 4) DISPLAY ----------
+  // ---------- 5) LOADING / ERROR SCREENS ★ ----------
+  // (after ALL the hooks above: rules of hooks)
+  if (chargement) {
+    return (
+      <p className="page-state" role="status">
+        Chargement du catalogue…
+      </p>
+    );
+  }
+
+  if (erreur) {
+    return (
+      <div className="page-state" role="alert">
+        <p className="alert-error">{erreur}</p>
+        <Button variant="secondary" icon={RefreshCw} onClick={recharger}>
+          Réessayer
+        </Button>
+      </div>
+    );
+  }
+
+  // ---------- 6) DISPLAY (same as before, with session/listeNiveaux/listeCompetences) ----------
   return (
     <div>
-      {/* Top bar */}
       <header className="public-header">
         <div className="public-header-inner">
           <div className="sidebar-brand">
@@ -141,12 +178,11 @@ export default function Catalogue() {
         </div>
       </header>
 
-      {/* Hero with the deadline */}
       <section className="catalogue-hero">
         <div className="catalogue-container">
           <div>
             <p className="login-eyebrow">
-              Session {SESSION.mois === 1 ? "janvier" : "juin"} {SESSION.annee}
+              Session {session.mois === 1 ? "janvier" : "juin"} {session.annee}
             </p>
             <h1>Catalogue des stages DevTec</h1>
             <p>
@@ -156,7 +192,7 @@ export default function Catalogue() {
           </div>
           <div className="deadline-box">
             <span>Date limite de candidature</span>
-            <strong>{formatDate(SESSION.dateLimite)}</strong>
+            <strong>{formatDate(session.dateLimite)}</strong>
           </div>
         </div>
       </section>
@@ -168,7 +204,6 @@ export default function Catalogue() {
             <h2 id="titre-projets">
               Projets proposés ({projetsFiltres.length})
             </h2>
-
             <div className="filters">
               <label htmlFor="filtre-niveau" className="sr-only">
                 Filtrer par niveau
@@ -180,13 +215,12 @@ export default function Catalogue() {
                 onChange={(e) => setNiveauFiltre(e.target.value)}
               >
                 <option value="Tous">Tous les niveaux</option>
-                {NIVEAUX.map((n) => (
+                {listeNiveaux.map((n) => (
                   <option key={n} value={n}>
                     {n}
                   </option>
                 ))}
               </select>
-
               <label htmlFor="filtre-recherche" className="sr-only">
                 Rechercher
               </label>
@@ -201,15 +235,14 @@ export default function Catalogue() {
             </div>
           </div>
 
-          {/* Conditional display: grid if results, message otherwise */}
           {projetsFiltres.length > 0 ? (
             <div className="project-grid">
               {projetsFiltres.map((p) => (
                 <ProjectCard
-                  key={p.id} // React needs a unique key per item
+                  key={p.id}
                   projet={p}
                   selected={p.id === selectedId}
-                  onSelect={() => choisirProjet(p.id)} // the card calls this when clicked
+                  onSelect={() => choisirProjet(p.id)}
                 />
               ))}
             </div>
@@ -227,16 +260,14 @@ export default function Catalogue() {
           ref={formRef}
           aria-labelledby="titre-form"
         >
-          {!ouverte ? (
-            // Session closed → no form (method estOuverte() returned false)
+          {!session.ouverte ? ( // ★ estOuverte() computed by the backend
             <div className="card apply-form">
               <h2 id="titre-form">Candidatures closes</h2>
               <p>
-                La date limite du {formatDate(SESSION.dateLimite)} est dépassée.
+                La date limite du {formatDate(session.dateLimite)} est dépassée.
               </p>
             </div>
           ) : envoye ? (
-            // Success message (role="status" → announced by screen readers)
             <div className="success-box apply-form" role="status">
               <CheckCircle2 size={32} aria-hidden="true" />
               <h2 id="titre-form">Candidature envoyée</h2>
@@ -299,11 +330,10 @@ export default function Catalogue() {
                 </Field>
               </div>
 
-              {/* Radio group: only ONE level can be chosen (same "name") */}
               <fieldset className="group">
                 <legend>Niveau d'études</legend>
                 <div className="choices">
-                  {NIVEAUX.map((n) => (
+                  {listeNiveaux.map((n) => (
                     <label key={n} className="choice">
                       <input
                         type="radio"
@@ -323,14 +353,13 @@ export default function Catalogue() {
                 )}
               </fieldset>
 
-              {/* Checkbox group: SEVERAL skills can be chosen */}
               <fieldset className="group">
                 <legend>Mes compétences</legend>
                 <span className="field-hint">
                   Elles servent au tri automatique des candidatures.
                 </span>
                 <div className="choices">
-                  {COMPETENCES.map((c) => (
+                  {listeCompetences.map((c) => (
                     <label key={c} className="choice">
                       <input
                         type="checkbox"
@@ -348,21 +377,27 @@ export default function Catalogue() {
                 )}
               </fieldset>
 
+              {/* ★ Business error from the backend (e.g. deadline passed, level refused) */}
+              {erreurServeur && (
+                <div className="alert-error" role="alert">
+                  {erreurServeur}
+                </div>
+              )}
+
               <div className="form-actions">
-                <Button type="submit" icon={Send}>
-                  Envoyer ma candidature
+                <Button type="submit" icon={Send} disabled={envoiEnCours}>
+                  {envoiEnCours ? "Envoi…" : "Envoyer ma candidature"}
                 </Button>
               </div>
             </form>
           )}
 
-          {/* Side panel: explains the process from the case study */}
           <aside className="card side-panel">
             <h3>Comment ça marche ?</h3>
             <ol>
               <li>
                 Vous déposez votre candidature avant le{" "}
-                {formatDate(SESSION.dateLimite)}.
+                {formatDate(session.dateLimite)}.
               </li>
               <li>
                 Les candidatures sont triées selon le niveau d'études et les

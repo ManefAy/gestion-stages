@@ -388,3 +388,24 @@ button.sidebar-link {
   text-align: left;
   cursor: pointer;
 }
+
+/* ---------- ERROR MESSAGE (server errors) ---------- */
+.alert-error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Centered message while loading, or when loading failed */
+.page-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 80px var(--space-4);
+  text-align: center;
+  color: var(--color-text-muted);
+}
