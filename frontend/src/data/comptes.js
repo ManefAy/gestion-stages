@@ -37,6 +37,7 @@ export const COMPTES = [
     nom: "Ahmed Karray",
     specialite: "Développement mobile",
     actif: true,
+    mentorId:1,
   },
   {
     id: 5,
@@ -46,6 +47,7 @@ export const COMPTES = [
     nom: "Mariem Jlassi",
     specialite: "Data & BI",
     actif: true,
+    mentorId:2,
   },
   {
     id: 6,
@@ -55,6 +57,7 @@ export const COMPTES = [
     nom: "Youssef Ghorbel",
     specialite: "Back-end Java",
     actif: true,
+    mentorId:1,
   },
 ];
 

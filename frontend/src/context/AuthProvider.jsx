@@ -27,6 +27,7 @@ export default function AuthProvider({ children }) {
       login: compte.login,
       nom: compte.nom,
       role: compte.role,
+      mentorId: compte.mentorId ?? null,
     };
     setUser(u);
     try {
