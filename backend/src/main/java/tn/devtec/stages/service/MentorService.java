@@ -76,6 +76,12 @@ public class MentorService {
             compteRepository.delete(compte);
         }
     }
+    
+    // Mentors waiting for an account (the admin links them in "gérer comptes")
+    @Transactional(readOnly = true)
+    public List<Mentor> listerSansCompte() {
+        return mentorRepository.findByCompteIsNull();
+    }
 
     // ==================== Helpers ====================
 
