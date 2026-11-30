@@ -1,13 +1,12 @@
 // MentorProjets.jsx — use case "gérer projets" (actor: Mentor)
 // ★ Projects, levels and skills now come from the Spring Boot API
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { Plus, Save, Trash2, X, FolderKanban, RefreshCw } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import Button from '../components/Button';
 import Field from '../components/Field';
 import ConfirmDialog from '../components/ConfirmDialog';
 import { dureeEnMois } from '../data/projets';
-import { useAuth } from '../hooks/useAuth';
 import { useChargement } from '../hooks/useChargement';           // ★
 import { chargerProjetsMentor, creerProjet, modifierProjet, supprimerProjet } from '../api/mentorApi'; // ★
 import { ApiError } from '../api/client';                          // ★
@@ -36,11 +35,9 @@ function projetVersForm(p) {
 }
 
 export default function MentorProjets() {
-  // ---------- 1) DATA FROM THE API ★ ----------
-  const { user } = useAuth();
-  // useCallback: the SAME function between renders (see 6.19)
-  const charger = useCallback(() => chargerProjetsMentor(user.mentorId), [user.mentorId]);
-  const { donnees, chargement, erreur, recharger } = useChargement(charger);
+  // ---------- 1) DATA FROM THE API ----------
+  // chargerProjetsMentor no longer needs an argument → it's stable → no useCallback needed
+  const { donnees, chargement, erreur, recharger } = useChargement(chargerProjetsMentor);
 
   // ---------- 2) STATE ----------
   const [formOuvert, setFormOuvert] = useState(false);
@@ -170,12 +167,12 @@ export default function MentorProjets() {
     setEnvoi(true);
     try {
       if (!enModification) {
-        const nouveau = await creerProjet(user.mentorId, corps);
+        const nouveau = await creerProjet(corps);
         setEditingId(nouveau.id);           // stay open, now in edit mode
         setForm(projetVersForm(nouveau));   // the tasks get their REAL ids from MySQL
         setMessage({ type: 'success', texte: 'Projet créé.' });
       } else {
-        const maj = await modifierProjet(user.mentorId, editingId, corps);
+        const maj = await modifierProjet(editingId, corps);
         setForm(projetVersForm(maj));
         setMessage({ type: 'success', texte: 'Projet enregistré.' });
       }
@@ -196,7 +193,7 @@ export default function MentorProjets() {
     const projet = aSupprimer;
     setASupprimer(null);
     try {
-      await supprimerProjet(user.mentorId, projet.id);
+      await supprimerProjet(projet.id);
       if (editingId === projet.id) {
         setFormOuvert(false);
         setEditingId(null);

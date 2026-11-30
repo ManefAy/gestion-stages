@@ -1,37 +1,32 @@
-// AuthProvider.jsx — holds the logged-in user and shares it with the whole app
-import { useState } from "react";
-import { AuthContext } from "./authContext";
+// AuthProvider.jsx — holds the logged-in user (+ his JWT) and shares it with the whole app
+import { useState } from 'react';
+import { AuthContext, CLE_UTILISATEUR } from './authContext';
 
-const CLE = "devtec-user"; // key used in localStorage
-
-// Read the saved user (or null). try/catch: localStorage can be blocked
-// (private browsing, strict settings) — the app must still work.
 function lireUtilisateur() {
   try {
-    const texte = localStorage.getItem(CLE);
-    return texte ? JSON.parse(texte) : null; // text → object
+    const texte = localStorage.getItem(CLE_UTILISATEUR);
+    return texte ? JSON.parse(texte) : null;
   } catch {
     return null;
   }
 }
 
 export default function AuthProvider({ children }) {
-  // Lazy initial value: read localStorage only ONCE, at the first render
   const [user, setUser] = useState(lireUtilisateur);
 
-  // Called by the Login page after the password check
-  function login(compte) {
-    // Store only what the interface needs — NEVER the password
+  // resultat = the answer of POST /api/auth/login: { token, login, nom, role: "RH", mentorId }
+  function login(resultat) {
     const u = {
-      id: compte.id,
-      login: compte.login,
-      nom: compte.nom,
-      role: compte.role,
-      mentorId: compte.mentorId ?? null,
+      login: resultat.login,
+      nom: resultat.nom,
+      // The API sends "RH" / "MENTOR" / "ADMIN"; our menus and routes use lowercase keys
+      role: resultat.role.toLowerCase(),
+      mentorId: resultat.mentorId,   // only for display now: the API reads it from the token
+      token: resultat.token,         // ★ sent with every request by client.js
     };
     setUser(u);
     try {
-      localStorage.setItem(CLE, JSON.stringify(u)); // object → text
+      localStorage.setItem(CLE_UTILISATEUR, JSON.stringify(u));
     } catch {
       // not saved: the user will just have to log in again after a reload
     }
@@ -40,13 +35,12 @@ export default function AuthProvider({ children }) {
   function logout() {
     setUser(null);
     try {
-      localStorage.removeItem(CLE);
+      localStorage.removeItem(CLE_UTILISATEUR);
     } catch {
       // nothing to do
     }
   }
 
-  // Everything inside <AuthProvider> can now read { user, login, logout }
   return (
     <AuthContext.Provider value={{ user, login, logout }}>
       {children}

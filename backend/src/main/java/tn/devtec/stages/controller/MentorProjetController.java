@@ -3,6 +3,8 @@ package tn.devtec.stages.controller;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,43 +19,54 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import tn.devtec.stages.dto.ProjetRequest;
 import tn.devtec.stages.dto.ProjetResponse;
+import tn.devtec.stages.exception.RegleMetierException;
 import tn.devtec.stages.service.ProjetService;
 
-// Use case "gérer projets" (actor: Mentor)
-// ⚠️ TEMPORARY: {mentorId} in the URL. In Step 7 it comes from the login token instead.
+// Use case "gérer projets" (actor: Mentor) → only role MENTOR (SecurityConfig)
+// ★ No more {mentorId} in the URL: WHO is calling comes from the signed token
 @RestController
-@RequestMapping("/api/mentor/{mentorId}/projets")
+@RequestMapping("/api/mentor/projets")
 @RequiredArgsConstructor
 public class MentorProjetController {
 
     private final ProjetService projetService;
 
-    // GET /api/mentor/1/projets → only the projects of mentor 1
+    // The logged-in mentor's id, read from the token's "mentorId" claim (added by AuthService).
+    // The token is signed: the user CANNOT change this value (unlike the old URL or localStorage)
+    private Long mentorId(Jwt jwt) {
+        Object valeur = jwt.getClaim("mentorId");
+        if (valeur == null) {
+            throw new RegleMetierException("Ce compte n'est lié à aucun mentor.");
+        }
+        return ((Number) valeur).longValue(); // JSON numbers arrive as Long/Integer → Number covers both
+    }
+
+    // GET /api/mentor/projets → MY projects
     @GetMapping
-    public List<ProjetResponse> lister(@PathVariable Long mentorId) {
-        return projetService.listerParMentor(mentorId).stream()
+    public List<ProjetResponse> lister(@AuthenticationPrincipal Jwt jwt) {
+        return projetService.listerParMentor(mentorId(jwt)).stream()
                 .map(ProjetResponse::from)
                 .toList();
     }
 
-    // POST /api/mentor/1/projets → 201
+    // POST /api/mentor/projets → 201
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public ProjetResponse creer(@PathVariable Long mentorId, @Valid @RequestBody ProjetRequest req) {
-        return ProjetResponse.from(projetService.creer(mentorId, req.toDonnees()));
+    public ProjetResponse creer(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody ProjetRequest req) {
+        return ProjetResponse.from(projetService.creer(mentorId(jwt), req.toDonnees()));
     }
 
-    // PUT /api/mentor/1/projets/4 → replace the project with the full form
+    // PUT /api/mentor/projets/4 → the service still checks it's MY project
     @PutMapping("/{projetId}")
-    public ProjetResponse modifier(@PathVariable Long mentorId, @PathVariable Long projetId,
+    public ProjetResponse modifier(@AuthenticationPrincipal Jwt jwt, @PathVariable Long projetId,
                                    @Valid @RequestBody ProjetRequest req) {
-        return ProjetResponse.from(projetService.modifier(projetId, mentorId, req.toDonnees()));
+        return ProjetResponse.from(projetService.modifier(projetId, mentorId(jwt), req.toDonnees()));
     }
 
-    // DELETE /api/mentor/1/projets/4 → 204 (400 if it already has applications)
+    // DELETE /api/mentor/projets/4 → 204
     @DeleteMapping("/{projetId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void supprimer(@PathVariable Long mentorId, @PathVariable Long projetId) {
-        projetService.supprimer(projetId, mentorId);
+    public void supprimer(@AuthenticationPrincipal Jwt jwt, @PathVariable Long projetId) {
+        projetService.supprimer(projetId, mentorId(jwt));
     }
 }

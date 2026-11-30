@@ -8,9 +8,9 @@ export default function ProtectedRoute({ role }) {
   const { user } = useAuth();
   const location = useLocation(); // the URL the user is trying to open
 
-  // 1) Not authenticated → login page.
+  // 1) Not authenticated (or an old saved user without a token) → login page.
   //    state.from = "where he wanted to go", read later by Login.jsx
-  if (!user) {
+  if (!user || !user.token) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
 

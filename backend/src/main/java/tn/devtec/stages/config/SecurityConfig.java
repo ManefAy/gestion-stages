@@ -25,6 +25,16 @@ import org.springframework.security.web.SecurityFilterChain;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
+import java.io.IOException;
+import java.time.LocalDateTime;
+
+import org.springframework.http.HttpMethod;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
 // Security configuration: BCrypt + JWT + access rules
 @Configuration
 @EnableWebSecurity
@@ -81,29 +91,66 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
-            // CSRF protects COOKIE-based sessions. We send the token in a header, not a cookie
-            // → CSRF doesn't apply to us, and would block our POST/PUT/DELETE
             .csrf(csrf -> csrf.disable())
-
-            // Use our CorsConfig (React on port 5173). Security runs BEFORE the controllers,
-            // so it must know about CORS too (otherwise the preflight OPTIONS would be blocked)
             .cors(Customizer.withDefaults())
-
-            // Stateless: no server session, every request carries its token
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-            // WHO can call WHAT (order matters: the first matching rule wins)
+            // ★ WHO can call WHAT = the use case diagram, enforced by the SERVER
+            //   Order matters: the FIRST matching rule wins
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/login").permitAll()      // the login itself is public
-                .requestMatchers("/api/auth/**").authenticated()     // /api/auth/moi needs a valid token
-                .anyRequest().permitAll()                            // ⚠️ TEMPORARY: everything else open until 7.2
+                // CORS preflight requests carry no token: always let them through
+                .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                // Public: Candidat (no account) + the login itself
+                .requestMatchers("/api/ping", "/api/auth/login", "/api/public/**").permitAll()
+                // One rule per actor. hasRole("ADMIN") checks the authority "ROLE_ADMIN"
+                // (built from the token's "roles" claim by jwtAuthenticationConverter)
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                .requestMatchers("/api/rh/**").hasRole("RH")
+                .requestMatchers("/api/mentor/**").hasRole("MENTOR")
+                // Everything else (e.g. /api/auth/moi): any valid token
+                .anyRequest().authenticated()
             )
 
-            // Read "Authorization: Bearer <token>" on every request, verify it with jwtDecoder()
+            // ★ Clear JSON errors instead of empty 401/403 bodies
+            .exceptionHandling(e -> e
+                .authenticationEntryPoint(this::nonAuthentifie)  // no token / invalid token → 401
+                .accessDeniedHandler(this::accesRefuse)          // valid token, wrong role → 403
+            )
+
             .oauth2ResourceServer(oauth -> oauth
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
+                .authenticationEntryPoint(this::nonAuthentifie)  // also for a modified/expired token
+                .accessDeniedHandler(this::accesRefuse)
             );
 
         return http.build();
+    }
+
+    // ==================== JSON errors (same shape as ErreurResponse) ====================
+
+    // 401: who are you? (no token, modified token, expired token)
+    private void nonAuthentifie(HttpServletRequest req, HttpServletResponse res,
+                                AuthenticationException ex) throws IOException {
+        ecrireErreur(res, 401, "Unauthorized",
+                "Vous devez être connecté (jeton absent, invalide ou expiré).");
+    }
+
+    // 403: I know who you are, but you're not allowed
+    private void accesRefuse(HttpServletRequest req, HttpServletResponse res,
+                             AccessDeniedException ex) throws IOException {
+        ecrireErreur(res, 403, "Forbidden",
+                "Accès refusé : votre rôle ne permet pas cette action.");
+    }
+
+    // Writes the JSON by hand (text block = multi-line string, Java 15+)
+    private void ecrireErreur(HttpServletResponse res, int status, String erreur, String message)
+            throws IOException {
+        res.setStatus(status);
+        res.setContentType("application/json");
+        res.setCharacterEncoding("UTF-8"); // for the accents
+        String json = """
+                {"date":"%s","status":%d,"erreur":"%s","message":"%s","champs":{}}
+                """.formatted(LocalDateTime.now(), status, erreur, message);
+        res.getWriter().write(json);
     }
 }

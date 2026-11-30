@@ -4,7 +4,8 @@ import { useNavigate, useLocation, Link, Navigate } from "react-router-dom"; // 
 import { Code2, Eye, EyeOff, LogIn } from "lucide-react";
 import Field from "../components/Field";
 import Button from "../components/Button";
-import { COMPTES, HOME_BY_ROLE } from "../data/comptes";
+import { HOME_BY_ROLE } from "../data/comptes";
+import { seConnecter } from '../api/authApi';
 import { useAuth } from "../hooks/useAuth"; // ★
 import "./login.css";
 
@@ -36,37 +37,27 @@ export default function Login() {
     return Object.keys(newErrors).length === 0;
   }
 
-  function handleSubmit(event) {
+    // ★ async: the BACKEND checks the password (BCrypt) and returns a signed token
+  async function handleSubmit(event) {
     event.preventDefault();
-    setAuthError("");
+    setAuthError('');
     if (!validate()) return;
 
     setLoading(true);
-    setTimeout(() => {
-      const compte = COMPTES.find(
-        (c) => c.login === login.trim() && c.mdp === mdp,
-      );
-      setLoading(false);
+    try {
+      const resultat = await seConnecter(login.trim(), mdp);
 
-      if (!compte) {
-        setAuthError("Login ou mot de passe incorrect.");
-        return;
-      }
+      connecter(resultat); // AuthProvider stores the user + token
 
-      // ★ A deactivated account (managed by the admin) can't log in
-      if (!compte.actif) {
-        setAuthError("Ce compte est désactivé. Contactez l'administrateur.");
-        return;
-      }
-
-      connecter(compte); // ★ save the user in the context (+ localStorage)
-
-      // ★ Go back to the page he wanted, or to his home page.
-      //   ?. = "if location.state exists", ?? = "otherwise use this"
-      //   (If "from" belongs to another role, ProtectedRoute will redirect him anyway.)
-      const destination = location.state?.from ?? HOME_BY_ROLE[compte.role];
+      // Back to the page he wanted, or his home page ("RH" → "rh" → /rh/stagiaires)
+      const destination = location.state?.from ?? HOME_BY_ROLE[resultat.role.toLowerCase()];
       navigate(destination, { replace: true });
-    }, 600);
+    } catch (e) {
+      // The backend's message: "Login ou mot de passe incorrect." / "Ce compte est désactivé..."
+      setAuthError(e.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   // ---------- 4) DISPLAY ----------

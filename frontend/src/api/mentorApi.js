@@ -1,19 +1,16 @@
 // mentorApi.js — calls for the use case "gérer projets" (Mentor)
-// ⚠️ TEMPORARY: the mentorId is in the URL. In Step 7 it comes from the login token.
+// ★ No mentorId anymore: the backend knows WHO is calling from the token
 import { api } from './client';
 import { getNiveaux, getCompetences } from './catalogueApi';
 
-export const getMesProjets = (mentorId) => api.get(`/mentor/${mentorId}/projets`);
-export const creerProjet = (mentorId, projet) => api.post(`/mentor/${mentorId}/projets`, projet);
-export const modifierProjet = (mentorId, projetId, projet) =>
-  api.put(`/mentor/${mentorId}/projets/${projetId}`, projet);
-export const supprimerProjet = (mentorId, projetId) =>
-  api.delete(`/mentor/${mentorId}/projets/${projetId}`);
+export const getMesProjets = () => api.get('/mentor/projets');
+export const creerProjet = (projet) => api.post('/mentor/projets', projet);
+export const modifierProjet = (projetId, projet) => api.put(`/mentor/projets/${projetId}`, projet);
+export const supprimerProjet = (projetId) => api.delete(`/mentor/projets/${projetId}`);
 
-// His projects + the reference lists for the checkboxes and the skills select
-export async function chargerProjetsMentor(mentorId) {
+export async function chargerProjetsMentor() {
   const [projets, niveaux, competences] = await Promise.all([
-    getMesProjets(mentorId),
+    getMesProjets(),
     getNiveaux(),
     getCompetences(),
   ]);
