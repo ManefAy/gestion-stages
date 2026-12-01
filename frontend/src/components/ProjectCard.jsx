@@ -1,8 +1,8 @@
 // ProjectCard.jsx — one project of the catalogue
-import { Clock, UserRound, Check } from "lucide-react";
+import { Clock, UserRound, Check, Users } from "lucide-react";
 import { dureeEnMois } from "../data/projets";
 
-// projet: one object from PROJETS
+// projet: one project from the API (ProjetResponse: titre, mentor, niveaux, competences, nombrePlaces...)
 // selected: true if this card is the chosen project
 // onSelect: function given by the parent, called when the button is clicked
 export default function ProjectCard({ projet, selected, onSelect }) {
@@ -23,6 +23,10 @@ export default function ProjectCard({ projet, selected, onSelect }) {
         <li>
           <UserRound size={16} aria-hidden="true" />
           Mentor : {projet.mentor}
+        </li>
+        <li>
+          <Users size={16} aria-hidden="true" />
+          {projet.nombrePlaces} place(s)
         </li>
       </ul>
 
