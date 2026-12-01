@@ -1,26 +1,27 @@
-// rhApi.js — calls for the use cases "gérer stagiaires" and "gérer conventions" (Service RH)
+// rhApi.js — calls for the Service RH use cases:
+// "gérer stagiaires", "gérer conventions", "gérer mentors"
 import { api } from './client';
 import { getProjets, getSession } from './catalogueApi'; // public data reused by the RH pages
 
 // ==================== gérer stagiaires ====================
 
-// All applications, ALREADY ranked by score by the backend
+// All applications, ALREADY ranked by the backend:
+// score (highest first) → earliest application → id
 export const getCandidatures = () => api.get('/rh/candidatures');
 
-// Template literal: `...${id}...` inserts the value of id into the string
-// → "/rh/candidatures/6/statut"
-export const changerStatut = (id, statut) =>
-  api.patch(`/rh/candidatures/${id}/statut`, { statut });
+// ★ NEW REQUIREMENT: the SYSTEM accepts/refuses, the RH only launches it (after the deadline)
+// → [{ projetId, titre, nombrePlaces, scoreMinimum, acceptes: [names], nbRefuses }, ...]
+export const lancerSelection = () => api.post('/rh/candidatures/selection');
 
-// → { envoyes: 2 }
+// ★ Real emails through Gmail → { envoyes: 5, echecs: ["name", ...] }
 export const envoyerEmails = () => api.post('/rh/candidatures/emails-acceptation');
 
 // Everything the RH stagiaires page needs, in parallel
 export async function chargerStagiaires() {
   const [candidatures, projets, session] = await Promise.all([
     getCandidatures(),
-    getProjets(),   // for the "filter by project" select and the levels in the details panel
-    getSession(),
+    getProjets(),   // filter select + each project's places / minimum score
+    getSession(),   // deadline: is the selection allowed yet?
   ]);
   return { candidatures, projets, session };
 }
@@ -28,7 +29,7 @@ export async function chargerStagiaires() {
 // ==================== gérer conventions ====================
 
 export const getConventions = () => api.get('/rh/conventions');
-export const getNombreAGenerer = () => api.get('/rh/conventions/a-generer'); // → { nombre: 1 }
+export const getNombreAGenerer = () => api.get('/rh/conventions/a-generer'); // → { nombre: 5 }
 export const genererConventions = () => api.post('/rh/conventions/generer');  // → the new conventions
 
 // signataire = "DIRECTEUR" | "MENTOR" | "STAGIAIRE" (the backend's enum)
