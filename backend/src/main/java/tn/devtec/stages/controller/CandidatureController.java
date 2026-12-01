@@ -42,11 +42,10 @@ public class CandidatureController {
     }
 
 
-    // POST /api/rh/candidatures/emails-acceptation → { "envoyes": 2 }
-    // POST (not GET): it's an ACTION that changes data
+    // POST /api/rh/candidatures/emails-acceptation → { "envoyes": 5, "echecs": [] }
     @PostMapping("/emails-acceptation")
-    public Map<String, Integer> envoyerEmails() {
-        return Map.of("envoyes", candidatureService.envoyerEmailsAcceptation());
+    public CandidatureService.ResultatEmails envoyerEmails() {
+        return candidatureService.envoyerEmailsAcceptation();
     }
     
     // POST /api/rh/candidatures/selection → the SYSTEM decides; the RH only launches it

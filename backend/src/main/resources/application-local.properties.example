@@ -2,3 +2,6 @@
 spring.datasource.password=CHANGE_ME
 # Generate a random 32-byte key in Base64 (see README) and paste it here
 app.jwt.secret=CHANGE_ME
+spring.mail.username=CHANGE_ME@gmail.com
+spring.mail.password=CHANGE_ME_APP_PASSWORD
+app.mail.redirection-test=CHANGE_ME@gmail.com

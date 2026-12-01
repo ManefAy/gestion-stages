@@ -1,13 +1,16 @@
 package tn.devtec.stages.service;
 
-import java.time.LocalDate;
+import java.io.UnsupportedEncodingException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import org.springframework.mail.MailException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import tn.devtec.stages.config.SessionStage;
@@ -36,6 +39,7 @@ public class CandidatureService {
     private final CompetenceRepository competenceRepository;
     private final ConventionStageRepository conventionRepository;
     private final SessionStage session;
+    private final EmailService emailService;
     
     // ★ OFFICIAL ranking order, used by the RH list AND by the automatic selection:
     //   1) score, highest first   2) EARLIEST application (tie-break)   3) id (fully deterministic)
@@ -46,6 +50,10 @@ public class CandidatureService {
 
     // An application + its score, ready to be ranked
     public record CandidatureClassee(Candidature candidature, ResultatScore resultat) {
+    }
+    
+    // Result of a sending batch: how many left, and who failed (to retry later)
+    public record ResultatEmails(int envoyes, List<String> echecs) {
     }
 
     // ==================== gérer stagiaires (RH) ====================
@@ -63,20 +71,29 @@ public class CandidatureService {
     }
 
 
-    // "Envoyer les emails d'acceptation": simulated (logged in the console)
-    // Returns how many emails were "sent"
+    // "Envoyer les emails d'acceptation": REAL emails through Gmail
     @Transactional
-    public int envoyerEmailsAcceptation() {
+    public ResultatEmails envoyerEmailsAcceptation() {
         List<Candidature> aEnvoyer = candidatureRepository.findByStatut(StatutCandidature.ACCEPTEE).stream()
-                .filter(c -> !c.isEmailEnvoye())   // Lombok: a boolean field gets "isXxx()", not "getXxx()"
+                .filter(c -> !c.isEmailEnvoye())
                 .toList();
 
+        int envoyes = 0;
+        List<String> echecs = new ArrayList<>();
+
         for (Candidature c : aEnvoyer) {
-            // A real app would use JavaMailSender here (spring-boot-starter-mail)
-            log.info("Email d'acceptation envoyé à {} ({})", c.getNomCandidate(), c.getEmail());
-            c.setEmailEnvoye(true); // dirty checking again
+            try {
+                emailService.envoyerAcceptation(c);
+                c.setEmailEnvoye(true); // ★ marked ONLY after a successful send (dirty checking)
+                envoyes++;
+            } catch (MailException | MessagingException | UnsupportedEncodingException e) {
+                // One failure must NOT stop the others, and must NOT cancel the whole transaction:
+                // we catch it, log it, and the candidate stays "email à envoyer" (can be retried)
+                log.warn("Échec de l'envoi à {} : {}", c.getEmail(), e.getMessage());
+                echecs.add(c.getNomCandidate());
+            }
         }
-        return aEnvoyer.size();
+        return new ResultatEmails(envoyes, echecs);
     }
 
     // ==================== soumettre candidature (Candidat) ====================
