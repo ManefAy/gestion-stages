@@ -1,6 +1,8 @@
 package tn.devtec.stages.service;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -15,6 +17,7 @@ import tn.devtec.stages.entity.CompetenceProjet;
 import tn.devtec.stages.entity.Mentor;
 import tn.devtec.stages.entity.NiveauEtudes;
 import tn.devtec.stages.entity.ProjetStage;
+import tn.devtec.stages.entity.Tache;
 import tn.devtec.stages.exception.RegleMetierException;
 import tn.devtec.stages.exception.RessourceIntrouvableException;
 import tn.devtec.stages.repository.CandidatureRepository;
@@ -22,6 +25,7 @@ import tn.devtec.stages.repository.CompetenceRepository;
 import tn.devtec.stages.repository.MentorRepository;
 import tn.devtec.stages.repository.NiveauEtudesRepository;
 import tn.devtec.stages.repository.ProjetStageRepository;
+import tn.devtec.stages.repository.TacheRepository;
 
 // Business rules of the use case "gérer projets" (actor: Mentor)
 // + the public catalogue (read only)
@@ -34,6 +38,7 @@ public class ProjetService {
     private final NiveauEtudesRepository niveauRepository;
     private final CompetenceRepository competenceRepository;
     private final CandidatureRepository candidatureRepository;
+    private final TacheRepository tacheRepository;
 
     // ==================== Read ====================
 
@@ -86,7 +91,8 @@ public class ProjetService {
         if (candidatureRepository.existsByProjet(p)) {
             throw new RegleMetierException("Ce projet a déjà reçu des candidatures : il ne peut plus être supprimé.");
         }
-        // Composition ◆: cascade + orphanRemoval delete the tasks and the weights with it
+        // The CompetenceProjet rows are deleted with the project (cascade).
+        // The tasks are SHARED: only the links in projet_tache disappear, the tasks stay.
         projetRepository.delete(p);
     }
     
@@ -142,40 +148,56 @@ public class ProjetService {
     }
 
     // Association class: UPDATE IN PLACE (see the trap explained above)
-    private void appliquerCompetences(ProjetStage p, List<CompetencePoids> nouvelles) {
-        // libelle → poids, to look up the new weights quickly
-        Map<String, Integer> poidsParLibelle = nouvelles.stream()
-                .collect(Collectors.toMap(CompetencePoids::libelle, CompetencePoids::poids));
+    // Association class: UPDATE IN PLACE, comparing skills by ID
+    private void appliquerCompetences(ProjetStage p, List<CompetencePoids> demandees) {
+        // 0) Resolve every requested name to a REAL skill (existing or newly created)
+        //    LinkedHashMap keeps the mentor's order
+        Map<Long, Integer> poidsParId = new LinkedHashMap<>();
+        Map<Long, Competence> competenceParId = new HashMap<>();
+        for (CompetencePoids cp : demandees) {
+            Competence c = trouverOuCreerCompetence(cp.libelle());
+            if (poidsParId.containsKey(c.getId())) {
+                // e.g. "Python" and "python" in the same project
+                throw new RegleMetierException("La compétence « " + c.getLibelle() + " » est en double.");
+            }
+            poidsParId.put(c.getId(), cp.poids());
+            competenceParId.put(c.getId(), c);
+        }
 
-        // 1) Remove the skills that are no longer wanted (orphanRemoval → DELETE)
-        p.getCompetences().removeIf(cp -> !poidsParLibelle.containsKey(cp.getCompetence().getLibelle()));
+        // 1) Remove the skills no longer wanted (orphanRemoval → DELETE)
+        p.getCompetences().removeIf(cp -> !poidsParId.containsKey(cp.getCompetence().getId()));
 
         // 2) Update the weight of the skills that stay
         for (CompetenceProjet cp : p.getCompetences()) {
-            cp.setPoids(poidsParLibelle.get(cp.getCompetence().getLibelle()));
+            cp.setPoids(poidsParId.get(cp.getCompetence().getId()));
         }
 
-        // 3) Add only the NEW skills
-        Set<String> dejaPresentes = p.getCompetences().stream()
-                .map(cp -> cp.getCompetence().getLibelle())
+        // 3) Add only the NEW ones
+        Set<Long> dejaPresentes = p.getCompetences().stream()
+                .map(cp -> cp.getCompetence().getId())
                 .collect(Collectors.toSet());
-        for (CompetencePoids cp : nouvelles) {
-            if (!dejaPresentes.contains(cp.libelle())) {
-                Competence c = competenceRepository.findByLibelle(cp.libelle())
-                        .orElseThrow(() -> new RessourceIntrouvableException("Compétence inconnue : " + cp.libelle()));
-                p.ajouterCompetence(c, cp.poids());
+        poidsParId.forEach((id, poids) -> {
+            if (!dejaPresentes.contains(id)) {
+                p.ajouterCompetence(competenceParId.get(id), poids);
             }
-        }
+        });
     }
 
-    // Composition: replace the tasks (no unique constraint → clear + add is safe here)
-    private void appliquerTaches(ProjetStage p, List<String> taches) {
-        p.getTaches().clear(); // orphanRemoval → the old tasks are deleted
-        if (taches != null) {
-            for (String libelle : taches) {
-                if (libelle != null && !libelle.isBlank()) {
-                    p.ajouterTache(libelle.trim());
-                }
+    // Shared tasks: replace the LINKS of this project (never deletes a task from the database)
+    private void appliquerTaches(ProjetStage p, List<String> libelles) {
+        p.getTaches().clear(); // removes the rows of projet_tache for this project only
+        if (libelles == null) {
+            return;
+        }
+        Set<Long> dejaAjoutees = new HashSet<>();
+        for (String libelle : libelles) {
+            if (libelle == null || libelle.isBlank()) {
+                continue; // ignore empty lines
+            }
+            Tache t = trouverOuCreerTache(libelle);
+            // Set.add() returns false if the id is already there → the same task twice is ignored
+            if (dejaAjoutees.add(t.getId())) {
+                p.ajouterTache(t);
             }
         }
     }
@@ -203,5 +225,27 @@ public class ProjetService {
             throw new RegleMetierException("Ce projet n'appartient pas à ce mentor.");
         }
         return p;
+    }
+    
+    // FIND-OR-CREATE a skill: reuse the existing one, or add it to the SHARED list
+    // (a new skill also appears in the catalogue, so candidates can tick it)
+    private Competence trouverOuCreerCompetence(String libelle) {
+        String propre = libelle == null ? "" : libelle.trim();
+        if (propre.isEmpty() || propre.length() > 80) {
+            throw new RegleMetierException("Une compétence doit contenir entre 1 et 80 caractères.");
+        }
+        // orElseGet: the lambda runs ONLY if nothing was found → then we create it
+        return competenceRepository.findByLibelleIgnoreCase(propre)
+                .orElseGet(() -> competenceRepository.save(new Competence(propre)));
+    }
+
+    // FIND-OR-CREATE a task, same principle
+    private Tache trouverOuCreerTache(String libelle) {
+        String propre = libelle.trim();
+        if (propre.length() > 200) {
+            throw new RegleMetierException("Une tâche doit contenir au maximum 200 caractères.");
+        }
+        return tacheRepository.findByLibelleIgnoreCase(propre)
+                .orElseGet(() -> tacheRepository.save(new Tache(propre)));
     }
 }

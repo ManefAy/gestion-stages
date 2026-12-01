@@ -20,6 +20,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
+import jakarta.persistence.OrderColumn;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -74,11 +75,19 @@ public class ProjetStage {
     @OrderBy("id ASC")
     private List<CompetenceProjet> competences = new ArrayList<>();
 
-    // ---------- Composition ◆ ProjetStage —— 0..* Tâche ----------
-    // cascade ALL + orphanRemoval = a task lives and dies with its project
-    @OneToMany(mappedBy = "projet", cascade = CascadeType.ALL, orphanRemoval = true)
-    @OrderBy("id ASC")
+ // ---------- ProjetStage 0..* —— 0..* Tâche (shared list — NO LONGER a composition) ----------
+    // Join table projet_tache(projet_id, tache_id, ordre)
+    // No cascade: deleting a project removes only the LINKS, never the shared tasks
+    // @OrderColumn: stores each task's position, so the mentor's order is kept (1st, 2nd, 3rd...)
+    @ManyToMany
+    @JoinTable(
+            name = "projet_tache",
+            joinColumns = @JoinColumn(name = "projet_id"),
+            inverseJoinColumns = @JoinColumn(name = "tache_id")
+    )
+    @OrderColumn(name = "ordre")
     private List<Tache> taches = new ArrayList<>();
+    
 
     public ProjetStage(String titre, LocalDate dateDebut, LocalDate dateFin, String objectifs, Mentor mentor) {
         this.titre = titre;
@@ -93,9 +102,9 @@ public class ProjetStage {
     // adding the task to the list is not enough, the task must also know its project
     // (it's the TASK that holds the foreign key projet_id).
 
-    public void ajouterTache(String libelle) {
-        Tache tache = new Tache(libelle, this); // the task knows its project
-        this.taches.add(tache);                 // the project knows its task
+    // Links an EXISTING task to this project (the task is shared, it isn't created here)
+    public void ajouterTache(Tache tache) {
+        this.taches.add(tache);
     }
 
     public void ajouterCompetence(Competence competence, int poids) {

@@ -22,6 +22,7 @@ import tn.devtec.stages.entity.NiveauEtudes;
 import tn.devtec.stages.entity.ProjetStage;
 import tn.devtec.stages.entity.Role;
 import tn.devtec.stages.entity.StatutCandidature;
+import tn.devtec.stages.entity.Tache;
 import tn.devtec.stages.repository.AgentRHRepository;
 import tn.devtec.stages.repository.CandidatureRepository;
 import tn.devtec.stages.repository.CompetenceRepository;
@@ -30,6 +31,7 @@ import tn.devtec.stages.repository.ConventionStageRepository;
 import tn.devtec.stages.repository.MentorRepository;
 import tn.devtec.stages.repository.NiveauEtudesRepository;
 import tn.devtec.stages.repository.ProjetStageRepository;
+import tn.devtec.stages.repository.TacheRepository;
 
 // Inserts the demo data (same as the React app) the FIRST time the app starts
 @Component                  // Spring creates this object automatically at startup
@@ -47,10 +49,13 @@ public class DataInitializer implements CommandLineRunner {
     private final CandidatureRepository candidatureRepository;
     private final ConventionStageRepository conventionRepository;
     private final PasswordEncoder passwordEncoder; // BCrypt (from SecurityConfig)
+    private final TacheRepository tacheRepository;
 
     // Lookup tables to find an object by its name while creating the data
     private final Map<String, Competence> competences = new HashMap<>();
     private final Map<String, NiveauEtudes> niveaux = new HashMap<>();
+    // Each task is created ONCE, then reused by every project that needs it
+    private final Map<String, Tache> taches = new HashMap<>();
 
     // @Transactional: everything succeeds or NOTHING is saved (no half-filled database)
     @Override
@@ -80,6 +85,15 @@ public class DataInitializer implements CommandLineRunner {
         for (String c : List.of("Développement mobile", "Design UI/UX", "API REST",
                 "Python", "Oracle", "Data visualisation", "Java", "Spring Boot", "MySQL")) {
             competences.put(c, competenceRepository.save(new Competence(c)));
+        }
+    }
+    
+    // Links tasks to a project, REUSING a task already created (shared list)
+    // computeIfAbsent: if the name isn't in the map yet → create + save the task, then store it
+    private void taches(ProjetStage p, String... libelles) {
+        for (String libelle : libelles) {
+            Tache t = taches.computeIfAbsent(libelle, cle -> tacheRepository.save(new Tache(cle)));
+            p.ajouterTache(t);
         }
     }
 
@@ -134,12 +148,9 @@ public class DataInitializer implements CommandLineRunner {
         p1.ajouterCompetence(competences.get("Développement mobile"), 3);
         p1.ajouterCompetence(competences.get("Design UI/UX"), 2);
         p1.ajouterCompetence(competences.get("API REST"), 1);
-        p1.ajouterTache("Créer des maquettes");
-        p1.ajouterTache("Valider le design avec les parties prenantes");
-        p1.ajouterTache("Implémenter les écrans principaux");
-        p1.ajouterTache("Configurer l'API pour les données utilisateur");
-        p1.ajouterTache("Mettre en place les notifications");
-        p1.ajouterTache("Effectuer des tests unitaires");
+        taches(p1, "Créer des maquettes", "Valider le design avec les parties prenantes",
+                "Implémenter les écrans principaux", "Configurer l'API pour les données utilisateur",
+                "Mettre en place les notifications", "Effectuer des tests unitaires");
         // ONE save → cascade also inserts the tasks and the CompetenceProjet rows
         projets.put(1, projetRepository.save(p1));
 
@@ -152,9 +163,8 @@ public class DataInitializer implements CommandLineRunner {
         p2.ajouterCompetence(competences.get("Python"), 3);
         p2.ajouterCompetence(competences.get("Oracle"), 2);
         p2.ajouterCompetence(competences.get("Data visualisation"), 2);
-        p2.ajouterTache("Définir les indicateurs");
-        p2.ajouterTache("Écrire les requêtes Oracle");
-        p2.ajouterTache("Créer les graphiques");
+        taches(p2, "Définir les indicateurs", "Écrire les requêtes Oracle", "Créer les graphiques",
+                "Effectuer des tests unitaires");
         projets.put(2, projetRepository.save(p2));
 
         ProjetStage p3 = new ProjetStage("Plateforme de gestion des tickets",
@@ -166,9 +176,8 @@ public class DataInitializer implements CommandLineRunner {
         p3.ajouterCompetence(competences.get("Java"), 3);
         p3.ajouterCompetence(competences.get("Spring Boot"), 2);
         p3.ajouterCompetence(competences.get("MySQL"), 1);
-        p3.ajouterTache("Analyser les besoins");
-        p3.ajouterTache("Concevoir la base MySQL");
-        p3.ajouterTache("Développer l'API Spring Boot");
+        taches(p3, "Analyser les besoins", "Concevoir la base MySQL", "Développer l'API Spring Boot",
+                "Effectuer des tests unitaires");
         projets.put(3, projetRepository.save(p3));
 
         ProjetStage p4 = new ProjetStage("Refonte du portail client",
@@ -179,8 +188,8 @@ public class DataInitializer implements CommandLineRunner {
         p4.getNiveaux().add(niveaux.get("Ingénieur"));
         p4.ajouterCompetence(competences.get("Design UI/UX"), 3);
         p4.ajouterCompetence(competences.get("API REST"), 2);
-        p4.ajouterTache("Auditer l'interface actuelle");
-        p4.ajouterTache("Proposer de nouvelles maquettes");
+        taches(p4, "Analyser les besoins", "Créer des maquettes",
+                "Valider le design avec les parties prenantes");
         projets.put(4, projetRepository.save(p4));
 
         return projets;
