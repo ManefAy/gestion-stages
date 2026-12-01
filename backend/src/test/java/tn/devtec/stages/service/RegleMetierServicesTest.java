@@ -54,7 +54,8 @@ class RegleMetierServicesTest {
     private ProjetDonnees projet(String titre, String competence, String tache) {
         return new ProjetDonnees(titre, LocalDate.of(2027, 2, 1), LocalDate.of(2027, 4, 30),
                 List.of("Objectif"), List.of("Licence"),
-                List.of(new CompetencePoids(competence, 2)), List.of(tache));
+                List.of(new CompetencePoids(competence, 2)), List.of(tache),
+                2, 50);
     }
 
     @Test

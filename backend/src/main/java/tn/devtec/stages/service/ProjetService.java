@@ -62,6 +62,8 @@ public class ProjetService {
         valider(d);
         ProjetStage p = new ProjetStage(d.titre().trim(), d.dateDebut(), d.dateFin(),
                 joindreObjectifs(d.objectifs()), trouverMentor(mentorId));
+        p.setNombrePlaces(d.nombrePlaces());
+        p.setScoreMinimum(d.scoreMinimum());
         appliquerNiveaux(p, d.niveaux());
         appliquerCompetences(p, d.competences());
         appliquerTaches(p, d.taches());
@@ -76,6 +78,8 @@ public class ProjetService {
         p.setDateDebut(d.dateDebut());
         p.setDateFin(d.dateFin());
         p.setObjectifs(joindreObjectifs(d.objectifs()));
+        p.setNombrePlaces(d.nombrePlaces());
+        p.setScoreMinimum(d.scoreMinimum());
         appliquerNiveaux(p, d.niveaux());
         appliquerCompetences(p, d.competences());
         appliquerTaches(p, d.taches());

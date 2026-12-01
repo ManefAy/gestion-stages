@@ -11,5 +11,7 @@ public record ProjetDonnees(
         List<String> objectifs,             // one objective per item (stored as lines in MySQL)
         List<String> niveaux,               // ["Licence", "Ingénieur"]
         List<CompetencePoids> competences,  // [{ libelle, poids }]
-        List<String> taches) {              // ["Créer des maquettes", ...]
+        List<String> taches,
+        int nombrePlaces,
+        int scoreMinimum) {              // ["Créer des maquettes", ...]
 }

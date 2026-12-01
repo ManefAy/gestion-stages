@@ -1,6 +1,6 @@
 package tn.devtec.stages.entity;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -39,7 +39,7 @@ public class Candidature {
     private String email;
 
     @Column(nullable = false)
-    private LocalDate dateCandidature;
+    private LocalDateTime dateCandidature;
 
     // Every new application starts "en attente"
     @Enumerated(EnumType.STRING)
@@ -73,7 +73,7 @@ public class Candidature {
     )
     private Set<Competence> competences = new HashSet<>();
 
-    public Candidature(String nomCandidate, String email, LocalDate dateCandidature,
+    public Candidature(String nomCandidate, String email, LocalDateTime dateCandidature,
                        ProjetStage projet, NiveauEtudes niveau) {
         this.nomCandidate = nomCandidate;
         this.email = email;

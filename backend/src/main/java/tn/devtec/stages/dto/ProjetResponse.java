@@ -20,7 +20,9 @@ public record ProjetResponse(
         String mentor,                // the mentor's name (React shows it on the cards)
         List<String> niveaux,
         List<CompetencePoids> competences,
-        List<TacheResponse> taches) {
+        List<TacheResponse> taches,
+        int nombrePlaces,
+        int scoreMinimum) {
 
     // Entity → DTO
     public static ProjetResponse from(ProjetStage p) {
@@ -41,6 +43,8 @@ public record ProjetResponse(
                         .toList(),
                 p.getTaches().stream()
                         .map(t -> new TacheResponse(t.getId(), t.getLibelle()))
-                        .toList());
+                        .toList(),
+        		p.getNombrePlaces(),     
+                p.getScoreMinimum());
     }
 }

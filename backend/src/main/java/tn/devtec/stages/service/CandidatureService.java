@@ -1,6 +1,7 @@
 package tn.devtec.stages.service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 
@@ -35,6 +36,13 @@ public class CandidatureService {
     private final CompetenceRepository competenceRepository;
     private final ConventionStageRepository conventionRepository;
     private final SessionStage session;
+    
+    // ★ OFFICIAL ranking order, used by the RH list AND by the automatic selection:
+    //   1) score, highest first   2) EARLIEST application (tie-break)   3) id (fully deterministic)
+    public static final Comparator<CandidatureClassee> ORDRE_CLASSEMENT = Comparator
+            .comparingInt((CandidatureClassee cc) -> cc.resultat().score()).reversed()
+            .thenComparing(cc -> cc.candidature().getDateCandidature())
+            .thenComparing(cc -> cc.candidature().getId());
 
     // An application + its score, ready to be ranked
     public record CandidatureClassee(Candidature candidature, ResultatScore resultat) {
@@ -50,30 +58,10 @@ public class CandidatureService {
                 .filter(c -> statut == null || c.getStatut() == statut)            // enum → == is OK
                 .filter(c -> projetId == null || c.getProjet().getId().equals(projetId)) // Long → equals!
                 .map(c -> new CandidatureClassee(c, ScoreCalculator.calculer(c)))
-                .sorted(Comparator.comparingInt(
-                        (CandidatureClassee cc) -> cc.resultat().score()).reversed()) // descending
+                .sorted(ORDRE_CLASSEMENT)
                 .toList();
     }
 
-    // Accept or refuse an application
-    @Transactional
-    public Candidature changerStatut(Long id, StatutCandidature nouveauStatut) {
-        Candidature c = trouver(id);
-
-        // Consistency rule (Candidature 1 — 0..1 Convention):
-        // an application that already has a convention must stay ACCEPTEE
-        if (nouveauStatut != StatutCandidature.ACCEPTEE && conventionRepository.existsByCandidature(c)) {
-            throw new RegleMetierException(
-                    "Cette candidature a déjà une convention : annulez la convention avant de la refuser.");
-        }
-
-        c.setStatut(nouveauStatut);
-        c.setEmailEnvoye(false); // new status → the email must be sent again
-
-        // ★ No save(): "c" was loaded in THIS transaction, so Hibernate watches it
-        //   and writes the changes to MySQL automatically at the end (dirty checking)
-        return c;
-    }
 
     // "Envoyer les emails d'acceptation": simulated (logged in the console)
     // Returns how many emails were "sent"
@@ -121,7 +109,7 @@ public class CandidatureService {
         }
 
         // Everything is valid → create the application (statut EN_ATTENTE by default)
-        Candidature c = new Candidature(nom.trim(), email.trim(), LocalDate.now(), projet, niveau);
+        Candidature c = new Candidature(nom.trim(), email.trim(), LocalDateTime.now(), projet, niveau);
         for (String libelle : libellesCompetences) {
             Competence comp = competenceRepository.findByLibelle(libelle)
                     .orElseThrow(() -> new RessourceIntrouvableException("Compétence inconnue : " + libelle));

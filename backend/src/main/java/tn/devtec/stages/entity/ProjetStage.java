@@ -46,6 +46,14 @@ public class ProjetStage {
 
     @Column(nullable = false)
     private LocalDate dateFin;
+    
+    // How many interns this project can take
+    @Column(nullable = false)
+    private int nombrePlaces = 1;
+
+    // Minimum /score (in %) to be eligible — a place can stay empty if nobody reaches it
+    @Column(nullable = false)
+    private int scoreMinimum = 50;
 
     // One objective per line (same format as the React textarea)
     // TEXT = long text in MySQL (VARCHAR is limited)

@@ -1,6 +1,7 @@
 package tn.devtec.stages.config;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,9 +72,7 @@ public class DataInitializer implements CommandLineRunner {
         creerReferentiel();
         Map<String, Mentor> mentors = creerComptesEtPersonnes();
         Map<Integer, ProjetStage> projets = creerProjets(mentors);
-        Map<Integer, Candidature> candidatures = creerCandidatures(projets);
-        creerConventions(candidatures);
-
+        creerCandidatures(projets);
         log.info("Données de démonstration insérées.");
     }
 
@@ -151,6 +150,7 @@ public class DataInitializer implements CommandLineRunner {
         taches(p1, "Créer des maquettes", "Valider le design avec les parties prenantes",
                 "Implémenter les écrans principaux", "Configurer l'API pour les données utilisateur",
                 "Mettre en place les notifications", "Effectuer des tests unitaires");
+        p1.setNombrePlaces(2); p1.setScoreMinimum(50);   // Mobile
         // ONE save → cascade also inserts the tasks and the CompetenceProjet rows
         projets.put(1, projetRepository.save(p1));
 
@@ -165,6 +165,7 @@ public class DataInitializer implements CommandLineRunner {
         p2.ajouterCompetence(competences.get("Data visualisation"), 2);
         taches(p2, "Définir les indicateurs", "Écrire les requêtes Oracle", "Créer les graphiques",
                 "Effectuer des tests unitaires");
+        p2.setNombrePlaces(1); p2.setScoreMinimum(60);   // Tableau de bord
         projets.put(2, projetRepository.save(p2));
 
         ProjetStage p3 = new ProjetStage("Plateforme de gestion des tickets",
@@ -178,6 +179,7 @@ public class DataInitializer implements CommandLineRunner {
         p3.ajouterCompetence(competences.get("MySQL"), 1);
         taches(p3, "Analyser les besoins", "Concevoir la base MySQL", "Développer l'API Spring Boot",
                 "Effectuer des tests unitaires");
+        p3.setNombrePlaces(2); p3.setScoreMinimum(70);   // Tickets
         projets.put(3, projetRepository.save(p3));
 
         ProjetStage p4 = new ProjetStage("Refonte du portail client",
@@ -190,59 +192,52 @@ public class DataInitializer implements CommandLineRunner {
         p4.ajouterCompetence(competences.get("API REST"), 2);
         taches(p4, "Analyser les besoins", "Créer des maquettes",
                 "Valider le design avec les parties prenantes");
+        p4.setNombrePlaces(1); p4.setScoreMinimum(50);   // Portail
         projets.put(4, projetRepository.save(p4));
 
         return projets;
     }
 
-    // ---------- 4) Applications (candidatures.js) ----------
-    private Map<Integer, Candidature> creerCandidatures(Map<Integer, ProjetStage> projets) {
-        Map<Integer, Candidature> c = new HashMap<>();
-        c.put(1, creerCandidature("Sirine Ben Salah", "sirine.bs@exemple.com", "2026-10-12",
-                StatutCandidature.ACCEPTEE, true, "Ingénieur", projets.get(1),
-                "Développement mobile", "Design UI/UX", "API REST"));
-        c.put(2, creerCandidature("Rania Chaabane", "rania.ch@exemple.com", "2026-10-15",
-                StatutCandidature.EN_ATTENTE, false, "Licence", projets.get(1),
-                "Développement mobile", "Design UI/UX"));
-        c.put(3, creerCandidature("Salma Hammami", "salma.h@exemple.com", "2026-10-18",
-                StatutCandidature.REFUSEE, false, "Mastère", projets.get(1),
-                "Design UI/UX"));
-        c.put(4, creerCandidature("Mohamed Ali Fakhfakh", "ma.fakhfakh@exemple.com", "2026-10-11",
-                StatutCandidature.ACCEPTEE, false, "Mastère", projets.get(2),
-                "Python", "Oracle", "Data visualisation"));
-        c.put(5, creerCandidature("Omar Bouzid", "omar.b@exemple.com", "2026-10-20",
-                StatutCandidature.EN_ATTENTE, false, "Ingénieur", projets.get(2),
-                "Python"));
-        c.put(6, creerCandidature("Wassim Elloumi", "w.elloumi@exemple.com", "2026-10-14",
-                StatutCandidature.EN_ATTENTE, false, "Licence", projets.get(3),
-                "Java", "Spring Boot"));
-        c.put(7, creerCandidature("Ines Zouari", "ines.z@exemple.com", "2026-10-22",
-                StatutCandidature.EN_ATTENTE, false, "Mastère", projets.get(3),
-                "Java", "MySQL"));
-        c.put(8, creerCandidature("Aziz Sellami", "aziz.s@exemple.com", "2026-10-25",
-                StatutCandidature.EN_ATTENTE, false, "Mastère", projets.get(4),
-                "Design UI/UX", "API REST"));
-        return c;
+    // ---------- 4) Applications — all EN_ATTENTE: the SYSTEM will decide ----------
+    // Designed to show every rule of the selection (see the table in A2.2)
+    private void creerCandidatures(Map<Integer, ProjetStage> projets) {
+        ProjetStage mobile = projets.get(1);
+        ProjetStage dashboard = projets.get(2);
+        ProjetStage tickets = projets.get(3);
+        ProjetStage portail = projets.get(4);
+
+        creerCandidature("Sirine Ben Salah", "sirine.bs@exemple.com", "2026-10-12T09:15", "Ingénieur", mobile,
+                "Développement mobile", "Design UI/UX", "API REST");
+        // Nadia and Rania: SAME score (83 %) → Nadia applied first → she gets the 2nd place
+        creerCandidature("Nadia Gargouri", "nadia.g@exemple.com", "2026-10-14T10:00", "Licence", mobile,
+                "Développement mobile", "Design UI/UX");
+        creerCandidature("Rania Chaabane", "rania.ch@exemple.com", "2026-10-15T16:40", "Licence", mobile,
+                "Développement mobile", "Design UI/UX");
+        creerCandidature("Salma Hammami", "salma.h@exemple.com", "2026-10-18T11:20", "Mastère", mobile,
+                "Design UI/UX");
+
+        creerCandidature("Mohamed Ali Fakhfakh", "ma.fakhfakh@exemple.com", "2026-10-11T08:50", "Mastère", dashboard,
+                "Python", "Oracle", "Data visualisation");
+        creerCandidature("Omar Bouzid", "omar.b@exemple.com", "2026-10-20T14:05", "Ingénieur", dashboard,
+                "Python");
+
+        creerCandidature("Wassim Elloumi", "w.elloumi@exemple.com", "2026-10-14T09:30", "Licence", tickets,
+                "Java", "Spring Boot");
+        // Ines: 67 % < 70 % → refused, even though a 2nd place is free
+        creerCandidature("Ines Zouari", "ines.z@exemple.com", "2026-10-22T13:10", "Mastère", tickets,
+                "Java", "MySQL");
+
+        creerCandidature("Aziz Sellami", "aziz.s@exemple.com", "2026-10-25T17:45", "Mastère", portail,
+                "Design UI/UX", "API REST");
     }
 
-    // "String... comps" = any number of skill names (varargs)
-    private Candidature creerCandidature(String nom, String email, String date,
-                                         StatutCandidature statut, boolean emailEnvoye,
-                                         String niveau, ProjetStage projet, String... comps) {
-        Candidature c = new Candidature(nom, email, LocalDate.parse(date), projet, niveaux.get(niveau));
-        c.setStatut(statut);
-        c.setEmailEnvoye(emailEnvoye);
+    // dateHeure: "2026-10-12T09:15" (ISO format) → LocalDateTime
+    private void creerCandidature(String nom, String email, String dateHeure,
+                                  String niveau, ProjetStage projet, String... comps) {
+        Candidature c = new Candidature(nom, email, LocalDateTime.parse(dateHeure), projet, niveaux.get(niveau));
         for (String libelle : comps) {
             c.getCompetences().add(competences.get(libelle));
         }
-        return candidatureRepository.save(c);
-    }
-
-    // ---------- 5) Conventions (conventions.js) ----------
-    private void creerConventions(Map<Integer, Candidature> candidatures) {
-        ConventionStage conv = new ConventionStage("01-1-2027", LocalDate.of(2026, 10, 30), candidatures.get(1));
-        conv.setSigneDirecteur(true);
-        conv.setSigneMentor(true);
-        conventionRepository.save(conv);
+        candidatureRepository.save(c); // statut = EN_ATTENTE by default
     }
 }

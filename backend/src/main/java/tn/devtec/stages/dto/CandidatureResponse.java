@@ -1,6 +1,6 @@
 package tn.devtec.stages.dto;
 
-import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import tn.devtec.stages.entity.Candidature;
@@ -15,7 +15,7 @@ public record CandidatureResponse(
         Long id,
         String nomCandidate,
         String email,
-        LocalDate dateCandidature,
+        LocalDateTime dateCandidature,
         StatutCandidature statut,
         boolean emailEnvoye,
         String niveau,

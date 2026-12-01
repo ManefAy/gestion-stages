@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +38,7 @@ class ScoreCalculatorTest {
 
     // Creates an application with a level and some skills
     private Candidature candidature(NiveauEtudes niveau, Competence... competences) {
-        Candidature c = new Candidature("Test", "test@exemple.com", LocalDate.now(), projetMobile(), niveau);
+        Candidature c = new Candidature("Test", "test@exemple.com", LocalDateTime.now(), projetMobile(), niveau);
         for (Competence comp : competences) {
             c.getCompetences().add(comp);
         }

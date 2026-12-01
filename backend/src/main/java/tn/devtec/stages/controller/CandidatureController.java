@@ -15,9 +15,9 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import tn.devtec.stages.dto.CandidatureResponse;
-import tn.devtec.stages.dto.StatutRequest;
 import tn.devtec.stages.entity.StatutCandidature;
 import tn.devtec.stages.service.CandidatureService;
+import tn.devtec.stages.service.SelectionService;
 
 // Use case "gérer stagiaires" (actor: Service RH)
 @RestController
@@ -26,6 +26,8 @@ import tn.devtec.stages.service.CandidatureService;
 public class CandidatureController {
 
     private final CandidatureService candidatureService;
+    private final SelectionService selectionService;
+
 
     // GET /api/rh/candidatures                      → all, ranked by score
     // GET /api/rh/candidatures?statut=EN_ATTENTE    → only pending
@@ -39,16 +41,18 @@ public class CandidatureController {
                 .toList();
     }
 
-    // PATCH /api/rh/candidatures/2/statut   body: { "statut": "ACCEPTEE" }
-    @PatchMapping("/{id}/statut")
-    public CandidatureResponse changerStatut(@PathVariable Long id, @Valid @RequestBody StatutRequest req) {
-        return CandidatureResponse.from(candidatureService.changerStatut(id, req.statut()));
-    }
 
     // POST /api/rh/candidatures/emails-acceptation → { "envoyes": 2 }
     // POST (not GET): it's an ACTION that changes data
     @PostMapping("/emails-acceptation")
     public Map<String, Integer> envoyerEmails() {
         return Map.of("envoyes", candidatureService.envoyerEmailsAcceptation());
+    }
+    
+    // POST /api/rh/candidatures/selection → the SYSTEM decides; the RH only launches it
+    // → [{ projetId, titre, nombrePlaces, scoreMinimum, acceptes: [...], nbRefuses }, ...]
+    @PostMapping("/selection")
+    public List<SelectionService.ResultatProjet> lancerSelection() {
+        return selectionService.lancerSelection();
     }
 }
