@@ -7,14 +7,14 @@ import Button from "../components/Button";
 import Field from "../components/Field";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { dureeEnMois } from "../data/projets";
-import { useChargement } from "../hooks/useChargement"; // ★
+import { useChargement } from "../hooks/useChargement";
 import {
   chargerProjetsMentor,
   creerProjet,
   modifierProjet,
   supprimerProjet,
-} from "../api/mentorApi"; // ★
-import { ApiError } from "../api/client"; // ★
+} from "../api/mentorApi";
+import { ApiError } from "../api/client";
 import Badge from "../components/Badge";
 
 // "  Python " and "python" are the SAME text — same rule as findByLibelleIgnoreCase on the backend
@@ -25,6 +25,15 @@ const memeTexte = (a, b) => normaliser(a) === normaliser(b);
 const estNouvelle = (libelle, liste) =>
   !liste.some((x) => memeTexte(x, libelle));
 
+// ★ Today as "YYYY-MM-DD", in LOCAL time
+// (toISOString() would use UTC → in Tunisia, between midnight and 1 a.m., it would give YESTERDAY)
+function aujourdhui() {
+  const d = new Date();
+  const mois = String(d.getMonth() + 1).padStart(2, "0"); // getMonth() starts at 0 (January = 0)
+  const jour = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mois}-${jour}`;
+}
+
 const FORM_VIDE = {
   titre: "",
   dateDebut: "",
@@ -33,11 +42,11 @@ const FORM_VIDE = {
   niveaux: [],
   competences: [], // [{ libelle, poids }]
   taches: [], // [{ id, libelle }]
-  nombrePlaces: "1", // ★ stored as TEXT (what an <input> gives), converted with Number() on save
-  scoreMinimum: "50", // ★
+  nombrePlaces: "1", // stored as TEXT (what an <input> gives), converted with Number() on save
+  scoreMinimum: "50",
 };
 
-// ★ API project (ProjetResponse) → form format
+// API project (ProjetResponse) → form format
 function projetVersForm(p) {
   return {
     titre: p.titre,
@@ -47,14 +56,14 @@ function projetVersForm(p) {
     niveaux: p.niveaux,
     competences: p.competences, // already [{ libelle, poids }]
     taches: p.taches, // already [{ id, libelle }] (ids from MySQL)
-    nombrePlaces: String(p.nombrePlaces), // ★ 2 → "2" for the input
-    scoreMinimum: String(p.scoreMinimum), // ★
+    nombrePlaces: String(p.nombrePlaces), // 2 → "2" for the input
+    scoreMinimum: String(p.scoreMinimum),
   };
 }
 
 export default function MentorProjets() {
   // ---------- 1) DATA FROM THE API ----------
-  // chargerProjetsMentor no longer needs an argument → it's stable → no useCallback needed
+  // chargerProjetsMentor needs no argument → it's stable → no useCallback needed
   const { donnees, chargement, erreur, recharger } =
     useChargement(chargerProjetsMentor);
 
@@ -75,11 +84,11 @@ export default function MentorProjets() {
   const projets = donnees?.projets ?? [];
   const listeNiveaux = donnees?.niveaux ?? [];
   const listeCompetences = donnees?.competences ?? [];
-  const listeTaches = donnees?.taches ?? []; // ★ shared tasks (for the suggestions)
+  const listeTaches = donnees?.taches ?? []; // shared tasks (for the suggestions)
 
   const enModification = editingId !== null;
 
-  // ★ Suggestions = the shared items NOT already in this project
+  // Suggestions = the shared items NOT already in this project
   const competencesSuggerees = listeCompetences.filter(
     (c) => !form.competences.some((fc) => memeTexte(fc.libelle, c)),
   );
@@ -91,7 +100,13 @@ export default function MentorProjets() {
     form.dateDebut && form.dateFin && form.dateFin > form.dateDebut;
   const duree = datesValides ? dureeEnMois(form.dateDebut, form.dateFin) : null;
 
+  // The project as it is IN THE DATABASE (before the mentor's current changes)
   const projetEdite = projets.find((p) => p.id === editingId);
+
+  // ★ Same rule as the backend: the start date is checked only if it's NEW or CHANGED
+  //   (an existing project whose start date has passed can still be edited)
+  const dateDebutModifiee =
+    !projetEdite || form.dateDebut !== projetEdite.dateDebut;
 
   // ---------- 4) HANDLERS ----------
   function handleChange(e) {
@@ -123,7 +138,7 @@ export default function MentorProjets() {
     setForm({ ...form, niveaux });
   }
 
-  // ★ Pick an existing skill OR create a new one
+  // Pick an existing skill OR create a new one
   function ajouterCompetence() {
     const saisie = nouvelleComp.trim();
     if (saisie === "") return;
@@ -172,7 +187,7 @@ export default function MentorProjets() {
     });
   }
 
-  // ★ Pick an existing task OR create a new one (same principle)
+  // Pick an existing task OR create a new one (same principle)
   function ajouterTache() {
     const saisie = nouvelleTache.trim();
     if (saisie === "") return;
@@ -209,8 +224,14 @@ export default function MentorProjets() {
   function validate() {
     const e = {};
     if (form.titre.trim() === "") e.titre = "Le titre est obligatoire.";
-    if (form.dateDebut === "")
+
+    if (form.dateDebut === "") {
       e.dateDebut = "La date de début est obligatoire.";
+    } else if (dateDebutModifiee && form.dateDebut < aujourdhui()) {
+      // ★ "YYYY-MM-DD" strings compare correctly as text
+      e.dateDebut = "La date de début ne peut pas être dans le passé.";
+    }
+
     if (form.dateFin === "") e.dateFin = "La date de fin est obligatoire.";
     else if (form.dateDebut && form.dateFin <= form.dateDebut) {
       e.dateFin = "La date de fin doit être après la date de début.";
@@ -220,7 +241,8 @@ export default function MentorProjets() {
     if (form.niveaux.length === 0) e.niveaux = "Choisissez au moins un niveau.";
     if (form.competences.length === 0)
       e.competences = "Ajoutez au moins une compétence requise.";
-    // ★ Automatic selection settings (the backend checks them too: @Min / @Max)
+
+    // Automatic selection settings (the backend checks them too: @Min / @Max)
     const places = Number(form.nombrePlaces);
     if (!Number.isInteger(places) || places < 1 || places > 50) {
       e.nombrePlaces = "Entre 1 et 50 places.";
@@ -239,13 +261,13 @@ export default function MentorProjets() {
     return Object.keys(e).length === 0;
   }
 
-  // ★ async: create or modify through the API
+  // async: create or modify through the API
   async function handleSubmit(event) {
     event.preventDefault();
     setErreurServeur("");
     if (!validate()) return;
 
-    // ★ Form format → API format (same shape as the backend's ProjetRequest)
+    // Form format → API format (same shape as the backend's ProjetRequest)
     const corps = {
       titre: form.titre.trim(),
       dateDebut: form.dateDebut,
@@ -257,8 +279,8 @@ export default function MentorProjets() {
       niveaux: form.niveaux,
       competences: form.competences,
       taches: form.taches.map((t) => t.libelle), // the backend only needs the texts
-      nombrePlaces: Number(form.nombrePlaces), // ★ "2" → 2
-      scoreMinimum: Number(form.scoreMinimum), // ★
+      nombrePlaces: Number(form.nombrePlaces), // "2" → 2
+      scoreMinimum: Number(form.scoreMinimum),
     };
 
     setEnvoi(true);
@@ -278,14 +300,14 @@ export default function MentorProjets() {
       if (e instanceof ApiError && Object.keys(e.champs).length > 0) {
         setErrors(e.champs); // same field names as our form
       } else {
-        setErreurServeur(e.message); // e.g. "Le poids de « Java » doit être entre 1 et 5."
+        setErreurServeur(e.message); // e.g. "La date de début ne peut pas être dans le passé."
       }
     } finally {
       setEnvoi(false);
     }
   }
 
-  // ★ async: delete through the API
+  // async: delete through the API
   async function confirmerSuppression() {
     const projet = aSupprimer;
     setASupprimer(null);
@@ -306,7 +328,7 @@ export default function MentorProjets() {
     }
   }
 
-  // ---------- 5) LOADING / ERROR ★ ----------
+  // ---------- 5) LOADING / ERROR ----------
   if (chargement) {
     return (
       <p className="page-state" role="status">
@@ -437,12 +459,16 @@ export default function MentorProjets() {
                 label="Date de début"
                 id="p-debut"
                 error={errors.dateDebut}
+                hint="Au plus tôt aujourd'hui."
               >
                 <input
                   id="p-debut"
                   name="dateDebut"
                   type="date"
                   className="input"
+                  // ★ min: the calendar greys out the past days
+                  //   (only when the date is new/changed, so an older project still displays normally)
+                  min={dateDebutModifiee ? aujourdhui() : undefined}
                   value={form.dateDebut}
                   onChange={handleChange}
                   aria-invalid={errors.dateDebut ? "true" : "false"}
@@ -459,6 +485,8 @@ export default function MentorProjets() {
                   name="dateFin"
                   type="date"
                   className="input"
+                  // ★ the end date can't be before the start date (or today if no start date yet)
+                  min={form.dateDebut || aujourdhui()}
                   value={form.dateFin}
                   onChange={handleChange}
                   aria-invalid={errors.dateFin ? "true" : "false"}
@@ -483,7 +511,7 @@ export default function MentorProjets() {
               />
             </Field>
 
-            {/* ★ NEW: automatic selection settings */}
+            {/* Automatic selection settings */}
             <section className="form-section" aria-labelledby="titre-selection">
               <h3 id="titre-selection">Sélection automatique</h3>
               <p className="field-hint" style={{ margin: 0 }}>
@@ -530,7 +558,7 @@ export default function MentorProjets() {
               </div>
             </section>
 
-            {/* Levels: the list comes from the API ★ */}
+            {/* Levels: the list comes from the API */}
             <fieldset className="group form-section">
               <legend>
                 <h3>Niveaux d'études souhaités</h3>
@@ -626,7 +654,7 @@ export default function MentorProjets() {
                 </div>
               )}
 
-              {/* ★ Pick from the suggestions OR type a new skill */}
+              {/* Pick from the suggestions OR type a new skill */}
               <div className="inline-add">
                 <label htmlFor="add-comp" className="sr-only">
                   Compétence à ajouter

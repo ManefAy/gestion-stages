@@ -1,5 +1,6 @@
 package tn.devtec.stages.service;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,18 +49,24 @@ public class ProjetService {
         return projetRepository.findAll();
     }
 
-    // "gérer projets": a mentor only sees HIS projects
-    // (in Step 7, mentorId will come from the login token, not from the request)
+    // "gérer projets": a mentor only sees HIS projects (mentorId comes from the login token)
     @Transactional(readOnly = true)
     public List<ProjetStage> listerParMentor(Long mentorId) {
         return projetRepository.findByMentor(trouverMentor(mentorId));
+    }
+
+    // One project by its id (404 if it doesn't exist)
+    @Transactional(readOnly = true)
+    public ProjetStage trouver(Long id) {
+        return projetRepository.findById(id)
+                .orElseThrow(() -> new RessourceIntrouvableException("Projet introuvable : " + id));
     }
 
     // ==================== Create / Update / Delete ====================
 
     @Transactional
     public ProjetStage creer(Long mentorId, ProjetDonnees d) {
-        valider(d);
+        valider(d, null); // ★ null = new project → the start date is always checked
         ProjetStage p = new ProjetStage(d.titre().trim(), d.dateDebut(), d.dateFin(),
                 joindreObjectifs(d.objectifs()), trouverMentor(mentorId));
         p.setNombrePlaces(d.nombrePlaces());
@@ -67,13 +74,13 @@ public class ProjetService {
         appliquerNiveaux(p, d.niveaux());
         appliquerCompetences(p, d.competences());
         appliquerTaches(p, d.taches());
-        return projetRepository.save(p); // cascade → tasks + CompetenceProjet saved too
+        return projetRepository.save(p); // cascade → the CompetenceProjet rows are saved too
     }
 
     @Transactional
     public ProjetStage modifier(Long projetId, Long mentorId, ProjetDonnees d) {
         ProjetStage p = trouverProjetDuMentor(projetId, mentorId);
-        valider(d);
+        valider(d, p.getDateDebut()); // ★ the OLD start date: checked only if it was changed
         p.setTitre(d.titre().trim());
         p.setDateDebut(d.dateDebut());
         p.setDateFin(d.dateFin());
@@ -99,20 +106,23 @@ public class ProjetService {
         // The tasks are SHARED: only the links in projet_tache disappear, the tasks stay.
         projetRepository.delete(p);
     }
-    
-    // One project by its id (404 if it doesn't exist)
-    @Transactional(readOnly = true)
-    public ProjetStage trouver(Long id) {
-        return projetRepository.findById(id)
-                .orElseThrow(() -> new RessourceIntrouvableException("Projet introuvable : " + id));
-    }
 
     // ==================== Validation (business rules) ====================
 
-    private void valider(ProjetDonnees d) {
+    // ancienneDateDebut: null when CREATING, the stored start date when EDITING
+    private void valider(ProjetDonnees d, LocalDate ancienneDateDebut) {
         if (d.dateDebut() == null || d.dateFin() == null) {
             throw new RegleMetierException("Les dates de début et de fin sont obligatoires.");
         }
+
+        // ★ NEW RULE: a project can't START IN THE PAST.
+        //   Checked only if the start date is NEW (creation) or was CHANGED (edit):
+        //   otherwise an older project whose start date has passed could never be edited again.
+        boolean dateDebutModifiee = ancienneDateDebut == null || !d.dateDebut().equals(ancienneDateDebut);
+        if (dateDebutModifiee && d.dateDebut().isBefore(LocalDate.now())) {
+            throw new RegleMetierException("La date de début ne peut pas être dans le passé.");
+        }
+
         if (!d.dateFin().isAfter(d.dateDebut())) {
             throw new RegleMetierException("La date de fin doit être après la date de début.");
         }
@@ -151,7 +161,6 @@ public class ProjetService {
         }
     }
 
-    // Association class: UPDATE IN PLACE (see the trap explained above)
     // Association class: UPDATE IN PLACE, comparing skills by ID
     private void appliquerCompetences(ProjetStage p, List<CompetencePoids> demandees) {
         // 0) Resolve every requested name to a REAL skill (existing or newly created)
@@ -216,23 +225,7 @@ public class ProjetService {
 
     // ==================== Helpers ====================
 
-    private Mentor trouverMentor(Long mentorId) {
-        return mentorRepository.findById(mentorId)
-                .orElseThrow(() -> new RessourceIntrouvableException("Mentor introuvable : " + mentorId));
-    }
-
-    // A mentor can only modify or delete HIS OWN projects
-    private ProjetStage trouverProjetDuMentor(Long projetId, Long mentorId) {
-        ProjetStage p = projetRepository.findById(projetId)
-                .orElseThrow(() -> new RessourceIntrouvableException("Projet introuvable : " + projetId));
-        if (!p.getMentor().getId().equals(mentorId)) {
-            throw new RegleMetierException("Ce projet n'appartient pas à ce mentor.");
-        }
-        return p;
-    }
-    
     // FIND-OR-CREATE a skill: reuse the existing one, or add it to the SHARED list
-    // (a new skill also appears in the catalogue, so candidates can tick it)
     private Competence trouverOuCreerCompetence(String libelle) {
         String propre = libelle == null ? "" : libelle.trim();
         if (propre.isEmpty() || propre.length() > 80) {
@@ -251,5 +244,20 @@ public class ProjetService {
         }
         return tacheRepository.findByLibelleIgnoreCase(propre)
                 .orElseGet(() -> tacheRepository.save(new Tache(propre)));
+    }
+
+    private Mentor trouverMentor(Long mentorId) {
+        return mentorRepository.findById(mentorId)
+                .orElseThrow(() -> new RessourceIntrouvableException("Mentor introuvable : " + mentorId));
+    }
+
+    // A mentor can only modify or delete HIS OWN projects
+    private ProjetStage trouverProjetDuMentor(Long projetId, Long mentorId) {
+        ProjetStage p = projetRepository.findById(projetId)
+                .orElseThrow(() -> new RessourceIntrouvableException("Projet introuvable : " + projetId));
+        if (!p.getMentor().getId().equals(mentorId)) {
+            throw new RegleMetierException("Ce projet n'appartient pas à ce mentor.");
+        }
+        return p;
     }
 }
